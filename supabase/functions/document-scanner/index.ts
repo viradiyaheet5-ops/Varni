@@ -1,0 +1,153 @@
+import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+};
+
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent";
+
+const supabase = createClient(
+  Deno.env.get("SUPABASE_URL") ?? "",
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+);
+
+async function extractWithGemini(textContent: string, fileName: string): Promise<Record<string, unknown>> {
+  const apiKey = Deno.env.get("GEMINI_API_KEY");
+  if (!apiKey) {
+    throw new Error("Gemini API key is not configured. Add GEMINI_API_KEY as an edge function secret.");
+  }
+
+  const prompt = `You are an insurance document analyser. Extract the following fields from this insurance policy document.
+Return ONLY a valid JSON object with these keys (use null for fields not found):
+{
+  "policy_number": string|null,
+  "insurer": string|null,
+  "product_name": string|null,
+  "premium": string|null,
+  "sum_insured": string|null,
+  "policy_start": string|null,
+  "policy_expiry": string|null,
+  "nominee_name": string|null,
+  "nominee_relationship": string|null,
+  "important_exclusions": string|null,
+  "conditions": string|null
+}
+
+Document file name: ${fileName}
+Document content (text extracted):
+${textContent.slice(0, 15000)}`;
+
+  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 1024, responseMimeType: "application/json" },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await res.json();
+  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
+
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    // Try to extract JSON from text
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (match) {
+      try { return JSON.parse(match[0]) as Record<string, unknown>; } catch { /* fallthrough */ }
+    }
+    return { error: "Could not parse extraction result", raw };
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 200, headers: corsHeaders });
+  }
+
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: "Authentication required." }), {
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const token = authHeader.replace("Bearer ", "");
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !user) {
+      return new Response(JSON.stringify({ error: "Invalid authentication." }), {
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const body = await req.json();
+    const action = body.action as string;
+
+    if (action === "check_config") {
+      return new Response(JSON.stringify({
+        configured: { GEMINI_API_KEY: Boolean(Deno.env.get("GEMINI_API_KEY")) },
+      }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
+    if (action === "extract") {
+      const { scanId, fileContent, fileName } = body as {
+        scanId: string; fileContent: string; fileName: string;
+      };
+
+      if (!scanId) {
+        return new Response(JSON.stringify({ error: "scanId is required." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      // Verify scan belongs to agent
+      const { data: scan } = await supabase
+        .from("document_scans")
+        .select("id, agent_id, file_name")
+        .eq("id", scanId)
+        .eq("agent_id", user.id)
+        .maybeSingle();
+
+      if (!scan) {
+        return new Response(JSON.stringify({ error: "Scan not found." }), {
+          status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const extracted = await extractWithGemini(fileContent ?? "", fileName ?? scan.file_name);
+
+      // Update scan with extracted data
+      await supabase
+        .from("document_scans")
+        .update({ extracted: extracted as unknown as Record<string, never> })
+        .eq("id", scanId);
+
+      await supabase.from("audit_logs").insert({
+        agent_id: user.id, module: "document-scanner", action: "extract",
+        entity_type: "document_scans", entity_id: scanId,
+      });
+
+      return new Response(JSON.stringify({ extracted }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    return new Response(JSON.stringify({ error: "Unknown action." }), {
+      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Server error.";
+    return new Response(JSON.stringify({ error: msg }), {
+      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});

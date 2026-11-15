@@ -1,0 +1,16 @@
+project_id = "vib4e8o5"
+
+[functions.ai-advisor]
+verify_jwt = true
+
+[functions.ai-business-assistant]
+verify_jwt = true
+
+[functions.document-scanner]
+verify_jwt = true
+
+[functions.whatsapp-send]
+verify_jwt = true
+
+[functions.security-audit]
+verify_jwt = true

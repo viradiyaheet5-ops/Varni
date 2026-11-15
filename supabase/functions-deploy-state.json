@@ -1,0 +1,25 @@
+{
+  "projectId": "72686602",
+  "functions": {
+    "ai-advisor": {
+      "hasChanged": false,
+      "hash": "ad302cfe56dd1560f843184f8c4430cfc6926de0ce39546d75c7dd8b2021acb6"
+    },
+    "ai-business-assistant": {
+      "hasChanged": false,
+      "hash": "a634f9d960820f277e6e4dd1617901eddd1c02b9451519af487a1b2fd1521699"
+    },
+    "document-scanner": {
+      "hasChanged": false,
+      "hash": "0698d300cffba011e95336774cc51dd6b1665dd7d444f885490c2c5175065af0"
+    },
+    "security-audit": {
+      "hasChanged": false,
+      "hash": "cf576c3aa5e31e7357fc88392051949a66b3a39d8a495f57e5c26857fb1acdb1"
+    },
+    "whatsapp-send": {
+      "hasChanged": false,
+      "hash": "ffee664d0e277f49c8a2f8321e432a94401b4f35df0381c70ce58b975f0aab8d"
+    }
+  }
+}
