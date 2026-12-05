@@ -138,7 +138,6 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     sheetKeywords: ['renewal', 'register', 'policy renewal'],
   },
   customers: {
-  customers: {
     key: 'customers',
     table: 'customers',
     label: 'Customers',

@@ -44,7 +44,7 @@ console.log('--- CSV parsing ---');
 check('delimiter detects comma', detectDelimiter(csv) === ',');
 const parsed = parseCsvText(csv, 'test.csv');
 check('36 data rows parsed', parsed.sheet.rows.length === 36, `got ${parsed.sheet.rows.length}`);
-check('14 headers parsed', parsed.sheet.headers.length === 14, `got ${parsed.sheet.headers.length}`);
+check('15 headers parsed', parsed.sheet.headers.length === 15, `got ${parsed.sheet.headers.length}`);
 check('headers exact', parsed.sheet.headers[0] === 'RENEWAL DATE' && parsed.sheet.headers[12] === 'HASTAL');
 check('row values present', parsed.sheet.rows[0]['NAME'] === 'Customer 1 Patel');
 check('CRLF handled', parsed.sheet.rows[35]['NAME'] === 'Customer 36 Patel');

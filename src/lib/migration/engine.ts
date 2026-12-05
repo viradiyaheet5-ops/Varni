@@ -277,8 +277,6 @@ export function mapRows(
 
     for (const [header, dbCol] of Object.entries(mapping)) {
       const raw = row[header];
-      const col = colByDb.get(dbCol) ?? (includeLinks ? linkByDb.get(dbCol) : undefined);
-      if (!col) continue;
 
       if (dbCol === '_preserve') {
         // preserved original column: keep exact text, never coerced
@@ -288,6 +286,12 @@ export function mapRows(
 
       // skip overwriting with blanks — preserve existing data on updates
       if (raw === null || raw === undefined || raw === '') continue;
+
+      // keep the original text of every mapped cell for display, editing and warnings
+      rawValues[header] = String(raw);
+
+      const col = colByDb.get(dbCol) ?? (includeLinks ? linkByDb.get(dbCol) : undefined);
+      if (!col) continue;
 
       const { value, error } = coerceValue(col, raw);
       if (error) {
@@ -311,9 +315,17 @@ export function mapRows(
 }
 
 export function markWarnings(rows: MappedRow[]): void {
+  // establish each column's date convention from unambiguous evidence (day > 12)
+  const dateFmtKnown = new Set<string>();
+  for (const r of rows) {
+    for (const [header, raw] of Object.entries(r.rawValues)) {
+      const m = String(raw ?? '').trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+      if (m && (parseInt(m[1], 10) > 12 || parseInt(m[2], 10) > 12)) dateFmtKnown.add(header);
+    }
+  }
+
   for (const r of rows) {
     r.warnings = [];
-    // ambiguous date: day/month both <= 12 but raw used a different order than d/m
     for (const [header, raw] of Object.entries(r.rawValues)) {
       const s = String(raw ?? '').trim();
       const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
@@ -321,8 +333,8 @@ export function markWarnings(rows: MappedRow[]): void {
         const a = parseInt(m[1], 10);
         const b = parseInt(m[2], 10);
         if (a === b) continue;
-        // dd/mm vs mm/dd both plausible when both parts are <= 12
-        if (a <= 12 && b <= 12) {
+        // only warn when the day/month order can't be confirmed from the file itself
+        if (a <= 12 && b <= 12 && !dateFmtKnown.has(header)) {
           r.warnings.push({ row: r.rowNumber, column: header, message: `Ambiguous date "${s}" — assumed day/month order` });
         }
       }
