@@ -284,6 +284,16 @@ export function mapRows(
         continue;
       }
 
+      if (dbCol.startsWith('_custom:')) {
+        // user-created custom field: stored by name, merged into the target record's jsonb at import
+        if (raw === null || raw === undefined || raw === '') continue;
+        const fieldName = dbCol.slice('_custom:'.length);
+        if (!values['_custom']) values['_custom'] = {};
+        values['_custom'][fieldName] = String(raw);
+        rawValues[header] = String(raw);
+        continue;
+      }
+
       // skip overwriting with blanks — preserve existing data on updates
       if (raw === null || raw === undefined || raw === '') continue;
 
@@ -377,6 +387,30 @@ export function markInFileDuplicates(rows: MappedRow[], keyFn: (r: MappedRow) =>
       seen.set(k, r.rowNumber);
     }
   }
+}
+
+// ---------- module guessing from headers ----------
+
+// score a sheet's headers against every module's aliases; used when the sheet
+// name alone is not enough (e.g. a CSV named "data.csv")
+export function guessModuleFromHeaders(headers: string[]): ModuleKey | null {
+  const normalized = headers.map(normalizeHeader);
+  let best: ModuleKey | null = null;
+  let bestScore = 0;
+  for (const mk of MODULE_ORDER) {
+    let score = 0;
+    for (const col of MODULES[mk].columns) {
+      for (const alias of col.aliases) {
+        const na = normalizeHeader(alias);
+        if (normalized.includes(na)) score += col.required ? 3 : 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = mk;
+    }
+  }
+  return bestScore >= 4 ? best : null;
 }
 
 // ---------- preserved (raw) column tracking ----------

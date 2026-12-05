@@ -115,13 +115,51 @@ function stripLinkCols(values: Record<string, unknown>): Record<string, unknown>
   return out;
 }
 
+// merge mapped custom-field values (keyed by field name) into the row's jsonb column
+function mergeCustomFields(
+  values: Record<string, unknown>,
+  customByModule: Map<string, { column: string }>,
+): Record<string, unknown> {
+  const custom = values['_custom'] as Record<string, unknown> | undefined;
+  const out = { ...values };
+  delete out['_custom'];
+  if (custom && customByModule.size > 0) {
+    // all custom fields for this module share the module's jsonb column
+    const col = customByModule.values().next().value?.column;
+    if (col) {
+      out[col] = { ...((out[col] as Record<string, unknown>) ?? {}), ...custom };
+    }
+  }
+  return out;
+}
+
+// jsonb column that stores custom-field values for each table
+const CUSTOM_FIELD_COLUMN: Record<string, string> = {
+  customers: 'custom_fields',
+  vehicles: 'custom_fields',
+  claims: 'custom_fields',
+  policies: 'details',
+  renewal_tasks: 'notes',
+  activities: 'description',
+  commissions: 'notes',
+};
+
 export async function runModuleImport(
   module: ModuleKey,
   preview: ModulePreview,
   resolvedLinks: Map<number, { customerId?: string; policyId?: string }>,
   onProgress: (p: ImportProgress) => void,
 ): Promise<ModuleImportResult> {
+  // renewal_format rows are customer+policy pairs handled by the dedicated dual
+  // importer — never write to a table named after this module
+  if (module === 'renewal_format') {
+    return runRenewalFormatImport(preview, { customerPhones: new Map(), customerNames: new Map(), policyNumbers: new Map() }, { duplicateAction: 'update', policyDuplicateAction: 'update' }, onProgress);
+  }
+
   const table = MODULES[module].table as TableName;
+  if (!table || table.startsWith('_')) {
+    return { module, imported: 0, updated: 0, skipped: 0, errors: [{ module, rowNumber: 0, message: `Module ${module} has no import table configured` }] };
+  }
   const result: ModuleImportResult = { module, imported: 0, updated: 0, skipped: 0, errors: [] };
   const rows = preview.rows;
   const total = rows.length;
@@ -136,7 +174,9 @@ export async function runModuleImport(
       result.skipped++;
       continue;
     }
-    const values = stripLinkCols(row.values);
+    const col = CUSTOM_FIELD_COLUMN[table];
+    const customByModule = new Map<string, { column: string }>([[module, { column: col }]]);
+    const values = mergeCustomFields(stripLinkCols(row.values), customByModule);
     const link = resolvedLinks.get(row.rowNumber) ?? {};
     if (link.customerId) values.customer_id = link.customerId;
     if (link.policyId) values.policy_id = link.policyId;
@@ -236,6 +276,7 @@ export function splitRenewalRow(row: MappedRow): RenewalSplit {
   if (v['vehicle_details']) details['vehicle_details'] = v['vehicle_details'];
   if (v['reference']) details['reference'] = v['reference'];
   if (Object.keys(raw).length > 0) details['import_raw'] = raw;
+  if (v['_custom']) details['custom_fields'] = v['_custom'];
 
   const notesParts: string[] = [];
   if (v['reference']) notesParts.push(`Reference: ${v['reference']}`);
