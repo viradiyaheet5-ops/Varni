@@ -7,6 +7,10 @@ export interface RawSheet {
   rows: Record<string, unknown>[];
 }
 
+// 'single' sheets map one row to one module row; 'renewal' sheets map one row to
+// a customer AND a policy (the agent's legacy renewal register format).
+export type SheetMode = 'single' | 'renewal';
+
 export interface ScannedWorkbook {
   sheets: RawSheet[];
   // heuristic guess of which module each sheet belongs to
@@ -30,7 +34,10 @@ export type RowAction = 'import' | 'update' | 'skip';
 export interface MappedRow {
   rowNumber: number;
   values: Record<string, unknown>;
+  // exact text of every mapped cell, for display/editing and preserved columns
+  rawValues: Record<string, unknown>;
   issues: CellIssue[];
+  warnings: CellIssue[];
   duplicateStatus: DuplicateStatus;
   // existing db row id when duplicateStatus === 'existing_match'
   existingId?: string;
@@ -53,7 +60,7 @@ export interface ParsedWorkbook {
 // ---------- workbook scan ----------
 
 export function scanWorkbook(buffer: ArrayBuffer): ScannedWorkbook {
-  const wb = XLSX.read(buffer, { cellDates: true });
+  const wb = XLSX.read(buffer, { cellDates: true, raw: false, codepage: 65001 });
   const sheets: RawSheet[] = [];
   const guessedModule: Record<string, ModuleKey | null> = {};
 
@@ -266,11 +273,18 @@ export function mapRows(
     const rowNumber = idx + 2; // +2 for 1-based + header row
     const values: Record<string, unknown> = {};
     const issues: CellIssue[] = [];
+    const rawValues: Record<string, unknown> = {};
 
     for (const [header, dbCol] of Object.entries(mapping)) {
       const raw = row[header];
       const col = colByDb.get(dbCol) ?? (includeLinks ? linkByDb.get(dbCol) : undefined);
       if (!col) continue;
+
+      if (dbCol === '_preserve') {
+        // preserved original column: keep exact text, never coerced
+        rawValues[header] = raw === null || raw === undefined ? null : String(raw);
+        continue;
+      }
 
       // skip overwriting with blanks — preserve existing data on updates
       if (raw === null || raw === undefined || raw === '') continue;
@@ -283,6 +297,8 @@ export function mapRows(
       values[dbCol] = value;
     }
 
+    if (Object.keys(rawValues).length > 0) values['_raw'] = rawValues;
+
     // required field check
     for (const col of moduleCols) {
       if (col.required && (values[col.dbColumn] === undefined || values[col.dbColumn] === null || values[col.dbColumn] === '')) {
@@ -290,8 +306,33 @@ export function mapRows(
       }
     }
 
-    return { rowNumber, values, issues, duplicateStatus: 'new', action: 'import' };
+    return { rowNumber, values, rawValues, issues, duplicateStatus: 'new', action: 'import' };
   });
+}
+
+export function markWarnings(rows: MappedRow[]): void {
+  for (const r of rows) {
+    r.warnings = [];
+    // ambiguous date: day/month both <= 12 but raw used a different order than d/m
+    for (const [header, raw] of Object.entries(r.rawValues)) {
+      const s = String(raw ?? '').trim();
+      const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+      if (m) {
+        const a = parseInt(m[1], 10);
+        const b = parseInt(m[2], 10);
+        if (a === b) continue;
+        // dd/mm vs mm/dd both plausible when both parts are <= 12
+        if (a <= 12 && b <= 12) {
+          r.warnings.push({ row: r.rowNumber, column: header, message: `Ambiguous date "${s}" — assumed day/month order` });
+        }
+      }
+    }
+    // suspicious vehicle text: digits-free or very short entries
+    const veh = r.values['_raw_vehicle'] ?? r.values['vehicle_details'];
+    if (typeof veh === 'string' && veh.trim() && veh.replace(/\s/g, '').length < 4) {
+      r.warnings.push({ row: r.rowNumber, column: 'Vehicle', message: `Vehicle detail "${veh}" looks incomplete` });
+    }
+  }
 }
 
 // ---------- duplicate detection (vs DB) ----------
@@ -324,4 +365,11 @@ export function markInFileDuplicates(rows: MappedRow[], keyFn: (r: MappedRow) =>
       seen.set(k, r.rowNumber);
     }
   }
+}
+
+// ---------- preserved (raw) column tracking ----------
+
+// excel header -> stable key used inside policies.details.import_raw
+export function preservedKey(excelHeader: string): string {
+  return excelHeader.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'col';
 }
