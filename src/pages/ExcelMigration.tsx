@@ -22,7 +22,7 @@ import {
 import { fetchTemplates, saveTemplate, deleteTemplate, type MappingTemplate } from '@/lib/migration/templates';
 import { fetchCustomFields, createCustomField, type CustomFieldDef, type CustomFieldModule, type CustomFieldType } from '@/lib/migration/customFields';
 import { exportEntity, downloadImportTemplate, type ExportEntity, type ExportFilters } from '@/lib/migration/export';
-import { ModalForm, inputClass, FormField } from '@/components/ModalForm';
+import ModalForm, { inputClass, FormField } from '@/components/ModalForm';
 
 type Phase = 'upload' | 'mapping' | 'preview' | 'importing' | 'results';
 type Tab = 'import' | 'export' | 'history';
@@ -838,7 +838,7 @@ function UploadStep({ onFile, accept, fileInputRef }: {
         <p className="text-slate-700 font-medium">Drop your file here or click to browse</p>
         <p className="text-slate-400 text-sm mt-1">CSV, XLSX and XLS — all sheets are scanned automatically. Gujarati and English text supported.</p>
       </div>
-      <input ref={fileInputRef} type="file" accept={accept} className="hidden"
+      <input ref={fileInputRef as React.RefObject<HTMLInputElement>} type="file" accept={accept} className="hidden"
         onChange={(e) => tryFile(e.target.files?.[0])} />
       {localError && (
         <div className="mt-4 flex items-center gap-2 bg-rose-50 border border-rose-200 rounded-xl p-3 text-sm text-rose-700">

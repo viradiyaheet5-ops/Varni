@@ -13,7 +13,7 @@ function check(name, cond, detail = '') {
 // --- build the 36-row CSV in the user's exact format ---
 const rowsData = [];
 for (let i = 1; i <= 36; i++) {
-  const dmy = i <= 12 ? `0${i}/01/2026` : i <= 24 ? `${i - 12}/02/2026` : `${i - 24}/03/2026`;
+  const dmy = i <= 24 ? `${i}/01/2026` : `${i - 24}/02/2026`;
   rowsData.push({
     'RENEWAL DATE': dmy,
     'NAME': i === 7 ? '' : `Customer ${i} Patel`, // row 7 missing name

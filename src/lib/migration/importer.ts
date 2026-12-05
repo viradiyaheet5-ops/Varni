@@ -234,6 +234,7 @@ export async function runModuleImport(
 interface RenewalSplit {
   customerValues: Record<string, unknown>;
   policyValues: Record<string, unknown>;
+  details: Record<string, unknown>;
   raw: Record<string, unknown>;
 }
 
@@ -285,7 +286,7 @@ export function splitRenewalRow(row: MappedRow): RenewalSplit {
   if (v['renewal_month']) notesParts.push(`Month: ${v['renewal_month']}`);
   if (notesParts.length > 0) policyValues['notes'] = notesParts.join(' | ');
 
-  return { customerValues, policyValues, details };
+  return { customerValues, policyValues, details, raw };
 }
 
 export interface RenewalFormatOptions {
@@ -357,10 +358,11 @@ export async function runRenewalFormatImport(
       if (error) {
         result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Customer insert: ${error.message}` });
       } else {
-        customerId = data!.id;
+        const newId: string = data!.id;
+        customerId = newId;
         customerWasNew = true;
-        if (phone) phoneCache.set(phone, customerId);
-        if (name) nameCache.set(name, customerId);
+        if (phone) phoneCache.set(phone, newId);
+        if (name) nameCache.set(name, newId);
       }
     }
 

@@ -113,7 +113,7 @@ async function fetchRows(entity: ExportEntity, filters: ExportFilters, selectedI
   const { data, error } = await query;
   if (error) throw new Error(error.message);
 
-  let rows = (data ?? []) as Record<string, unknown>[];
+  let rows = (data ?? []) as unknown as Record<string, unknown>[];
 
   // attach details-based hastak to policies
   if (entity === 'policies') {

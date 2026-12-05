@@ -289,7 +289,7 @@ export function mapRows(
         if (raw === null || raw === undefined || raw === '') continue;
         const fieldName = dbCol.slice('_custom:'.length);
         if (!values['_custom']) values['_custom'] = {};
-        values['_custom'][fieldName] = String(raw);
+        (values['_custom'] as Record<string, unknown>)[fieldName] = String(raw);
         rawValues[header] = String(raw);
         continue;
       }
@@ -320,7 +320,7 @@ export function mapRows(
       }
     }
 
-    return { rowNumber, values, rawValues, issues, duplicateStatus: 'new', action: 'import' };
+    return { rowNumber, values, rawValues, issues, warnings: [], duplicateStatus: 'new', action: 'import' };
   });
 }
 
