@@ -313,10 +313,14 @@ export function mapRows(
 
     if (Object.keys(rawValues).length > 0) values['_raw'] = rawValues;
 
-    // required field check
-    for (const col of moduleCols) {
-      if (col.required && (values[col.dbColumn] === undefined || values[col.dbColumn] === null || values[col.dbColumn] === '')) {
-        issues.push({ row: rowNumber, column: col.label, message: `${col.label} is required but missing or blank` });
+    // required field check — skipped for renewal_format: blank name/policy/etc.
+    // there are downgraded to review warnings by markWarnings, so otherwise-valid
+    // rows (e.g. Life/Health without a vehicle, office policies) still import
+    if (module !== 'renewal_format') {
+      for (const col of moduleCols) {
+        if (col.required && (values[col.dbColumn] === undefined || values[col.dbColumn] === null || values[col.dbColumn] === '')) {
+          issues.push({ row: rowNumber, column: col.label, message: `${col.label} is required but missing or blank` });
+        }
       }
     }
 
@@ -324,7 +328,7 @@ export function mapRows(
   });
 }
 
-export function markWarnings(rows: MappedRow[]): void {
+export function markWarnings(rows: MappedRow[], mapping?: HeaderMapping, module?: ModuleKey): void {
   // establish each column's date convention from unambiguous evidence (day > 12)
   const dateFmtKnown = new Set<string>();
   for (const r of rows) {
@@ -333,6 +337,20 @@ export function markWarnings(rows: MappedRow[]): void {
       if (m && (parseInt(m[1], 10) > 12 || parseInt(m[2], 10) > 12)) dateFmtKnown.add(header);
     }
   }
+
+  // motor evidence comes from the policy category text
+  const isMotor = (r: MappedRow): boolean =>
+    /motor|car|bike|scooter|vehicle|two.wheeler|four.wheeler/.test(String(r.values['policy_category'] ?? '').toLowerCase());
+
+  // blank-but-mapped fields: warn for review instead of rejecting the row
+  const BLANK_MESSAGES: Record<string, string> = {
+    first_name: 'Customer name is blank — imported as an office policy, review after import',
+    policy_number: 'Policy number is blank — review after import',
+    insurer: 'Insurance company is blank — review after import',
+    premium: 'Premium is blank',
+    sum_insured: 'Sum insured is blank',
+    renewal_date: 'Renewal date is blank',
+  };
 
   for (const r of rows) {
     r.warnings = [];
