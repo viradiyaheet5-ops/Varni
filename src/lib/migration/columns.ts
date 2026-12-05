@@ -127,6 +127,12 @@ const RENEWAL_FORMAT_COLUMNS: ColumnDef[] = [
   { dbColumn: 'hastak', label: 'HASTAK (Referring Agent/Friend)', type: 'text', aliases: ['hastak', 'hastal', 'hast hak', 'referral agent', 'referring agent', 'agent friend'] },
   { dbColumn: 'vehicle_details', label: 'Vehicle Details', type: 'text', aliases: ['vehical', 'vehicle', 'vehicle details', 'vehical no', 'vehicle no', 'car/bike'] },
   { dbColumn: 'reference', label: 'Reference/Notes', type: 'text', aliases: ['reference', 'remarks', 'notes', 'comment'] },
+  // PAYOUT is the agent's commission — separate from premium, feeds the commissions table
+  { dbColumn: 'payout', label: 'Payout (Commission)', type: 'number', aliases: ['payout', 'payout amount', 'commission', 'commission amount', 'payout %'] },
+  // FRESH PORT: Fresh / Port / Renew business classification
+  { dbColumn: 'fresh_port', label: 'Fresh/Port/Renew', type: 'text', aliases: ['fresh port', 'fresh/port', 'port', 'business type', 'fresh renew'] },
+  // CODE DETAILS: the responsible insurance agent (distinct from HASTAK referral)
+  { dbColumn: 'responsible_agent', label: 'Responsible Agent', type: 'text', aliases: ['code details', 'agent code', 'responsible agent', 'agent name', 'code'] },
 ];
 
 export const MODULES: Record<ModuleKey, ModuleDef> = {

@@ -184,6 +184,8 @@ export function coerceValue(col: ColumnDef, v: unknown): { value: unknown; error
     case 'number': {
       const s = String(v).replace(/[₹,\s]/g, '');
       if (s === '') return { value: null };
+      // "TP" = Third Party insurance — valid text, not a numeric error
+      if (/^tp$/i.test(s)) return { value: 'TP' };
       const n = Number(s);
       if (isNaN(n)) return { value: null, error: `Not a number: ${v}` };
       return { value: n };
@@ -342,6 +344,7 @@ export function markWarnings(rows: MappedRow[], mapping?: HeaderMapping, module?
   // blank-but-mapped optional fields: warn for review instead of rejecting the row
   const BLANK_MESSAGES: Record<string, string> = {
     premium: 'Premium is blank',
+    payout: 'Payout (commission) is blank',
     sum_insured: 'Sum insured is blank',
     renewal_date: 'Renewal date is blank',
     phone: 'Mobile number is blank',

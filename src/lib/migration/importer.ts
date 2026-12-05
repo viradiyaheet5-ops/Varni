@@ -280,6 +280,14 @@ export function splitRenewalRow(row: MappedRow): RenewalSplit {
   if (v['renewal_month']) details['renewal_month'] = v['renewal_month'];
   if (v['vehicle_details']) details['vehicle_details'] = v['vehicle_details'];
   if (v['reference']) details['reference'] = v['reference'];
+  // CODE DETAILS = responsible insurance agent (distinct from HASTAK referral)
+  if (v['responsible_agent']) details['responsible_agent'] = v['responsible_agent'];
+  // FRESH PORT = Fresh / Port / Renew classification, original text preserved
+  if (v['fresh_port']) details['fresh_port'] = v['fresh_port'];
+  // PAYOUT = commission expected on this policy (drives commission reports)
+  if (v['payout'] !== undefined && v['payout'] !== null) details['payout'] = v['payout'];
+  // "TP" in sum insured = Third Party cover, keep as text
+  if (v['sum_insured'] === 'TP') { details['coverage_type'] = 'Third Party'; delete policyValues['coverage_amount']; }
   if (Object.keys(raw).length > 0) details['import_raw'] = raw;
   if (v['_custom']) details['custom_fields'] = v['_custom'];
 
@@ -418,13 +426,30 @@ export async function runRenewalFormatImport(
         result.updated++;
       }
     } else {
-      const payload = { ...split.policyValues, customer_id: customerId, details: split.details };
+      const policyId = crypto.randomUUID();
+      const payload = { id: policyId, ...split.policyValues, customer_id: customerId, details: split.details };
       const { error } = await supabase.from('policies').insert(payload);
       if (error) {
         result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Policy insert: ${error.message}` });
       } else {
         result.imported++;
-        policyCache.set(polKey, 'just_imported');
+        policyCache.set(polKey, policyId);
+        // PAYOUT on the sheet = expected commission for this policy
+        if (split.details['payout'] !== undefined && split.details['payout'] !== null) {
+          const { error: commErr } = await supabase.from('commissions').insert({
+            policy_id: policyId,
+            policy_number: String(split.policyValues['policy_number'] ?? ''),
+            insurer: String(split.policyValues['insurer'] ?? ''),
+            customer_id: customerId,
+            expected_amount: split.details['payout'],
+            commission_amount: split.details['payout'],
+            unique_ref: `${polKey}|${String(split.details['renewal_month'] ?? '')}`,
+            notes: 'Imported from renewal register (PAYOUT column)',
+          });
+          if (commErr) {
+            result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Commission record: ${commErr.message}` });
+          }
+        }
       }
     }
 

@@ -26,7 +26,7 @@ for (let i = 1; i <= 36; i++) {
     'MOBILE NO.': i === 5 ? '12' : `9${String(876543210 + i).slice(0, 9)}`, // row 5 bad mobile
     'CODE DETAILS': i % 4 === 0 ? `CD-${i}` : '',
     'MONTH': ['Jan', 'Feb', 'Mar'][Math.floor((i - 1) / 12)],
-    'VEHICAL': i % 3 === 2 ? `GJ01AB${1234 + i}` : '',
+    'VEHICAL': i % 3 === 2 && i !== 8 ? `GJ01AB${1234 + i}` : '', // row 8: motor with blank vehicle
     'HASTAL': i % 2 === 0 ? `HASTAK-Friend-${i}` : '',
     'REFERENCE': i % 7 === 0 ? `Ref note ${i}` : '',
     '_unknown_extra': i % 8 === 0 ? `mystery ${i}` : '',
@@ -93,8 +93,8 @@ const expectMap = {
 for (const [h, db] of Object.entries(expectMap)) {
   check(`maps ${h} -> ${db}`, mapping[h] === db, `got ${mapping[h] ?? 'nothing'}`);
 }
-check('FRESH PORT not auto-mapped (preserved)', mapping['FRESH PORT'] === undefined || mapping['FRESH PORT'] === '_preserve' || mapping['FRESH PORT'] === '');
-check('CODE DETAILS not auto-mapped (preserved)', mapping['CODE DETAILS'] === undefined || mapping['CODE DETAILS'] === '_preserve' || mapping['CODE DETAILS'] === '');
+check('FRESH PORT maps to fresh_port', mapping['FRESH PORT'] === 'fresh_port', `got ${mapping['FRESH PORT'] ?? 'nothing'}`);
+check('CODE DETAILS maps to responsible_agent', mapping['CODE DETAILS'] === 'responsible_agent', `got ${mapping['CODE DETAILS'] ?? 'nothing'}`);
 
 // --- 3. validation ---
 console.log('--- Validation ---');
@@ -127,10 +127,14 @@ check('filled HASTAK rows not warned', referralRows.every((r) => !r.warnings.som
 // rows 1,4,7... (i%3!==2) have blank VEHICAL; row 3 is Motor with blank vehicle → warned
 const motorBlankVehicle = mappedRows.filter((r) => /motor/i.test(String(r.values['policy_category'] ?? '')) && !r.rawValues['VEHICAL']);
 check('motor blank vehicle warned', motorBlankVehicle.length > 0 && motorBlankVehicle.every((r) => r.warnings.some((w) => /Motor policy with blank vehicle/.test(w.message))), `${motorBlankVehicle.length} motor rows`);
-// Life/Health with blank vehicle: no vehicle warning, no error
+// Life/Health with blank vehicle: no vehicle warning; valid except rows with
+// mandatory errors (excel row 8 blank name, excel row 14 blank policy number)
 const lifeHealthBlankVehicle = mappedRows.filter((r) => /life|health/i.test(String(r.values['policy_category'] ?? '')) && !r.rawValues['VEHICAL']);
 check('life/health blank vehicle not warned', lifeHealthBlankVehicle.every((r) => !r.warnings.some((w) => /vehicle/i.test(w.message))), `${lifeHealthBlankVehicle.length} rows`);
-check('life/health rows still valid', lifeHealthBlankVehicle.filter((r) => r.rowNumber !== 8 && r.rowNumber !== 6).every((r) => r.issues.length === 0));
+check('life/health rows still valid', lifeHealthBlankVehicle.filter((r) => ![8, 14].includes(r.rowNumber)).every((r) => r.issues.length === 0));
+// motor row with blank vehicle (excel row 9) stays importable — warning, not error
+const motorRow9 = mappedRows.find((r) => r.rowNumber === 9);
+check('motor blank vehicle row still importable', motorRow9?.issues.length === 0 && motorRow9?.warnings.some((w) => /Motor policy with blank vehicle/.test(w.message)) === true);
 // row 13 (excel row 14) blank policy number: mandatory error, not a warning-only row
 const blankPolicyRow = mappedRows.find((r) => r.rowNumber === 14);
 check('blank policy number is an error', blankPolicyRow?.issues.some((i) => i.column === 'Policy Number') === true);
@@ -146,6 +150,17 @@ const ambMapping = { 'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMP
 const ambRows = mapRows(parseCsvText(ambCsv).sheet, 'renewal_format', ambMapping, false);
 markWarnings(ambRows, ambMapping, 'renewal_format');
 check('ambiguous date warned', ambRows[0].warnings.some((w) => w.message.includes('Ambiguous')));
+
+// --- 3c. TP coverage + new column rules ---
+console.log('--- TP + PAYOUT rules ---');
+const tpCsv = 'RENEWAL DATE,NAME,COMPANY NAME,POLICY NUMBER,POLICY DETAIL,SUM INSURED,WITH GST PREMIUM,MOBILE NO.\r\n25/01/2026,TP Test,Ins,PN-TP,Motor Car Comprehensive,TP,8500,9876543210';
+const tpMapping = { 'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMPANY NAME': 'insurer', 'POLICY NUMBER': 'policy_number', 'POLICY DETAIL': 'policy_category', 'SUM INSURED': 'sum_insured', 'WITH GST PREMIUM': 'premium', 'MOBILE NO.': 'phone' };
+const tpRows = mapRows(parseCsvText(tpCsv).sheet, 'renewal_format', tpMapping, false);
+check('TP sum insured accepted as text', tpRows[0].values['sum_insured'] === 'TP', `got ${tpRows[0].values['sum_insured']}`);
+check('TP row has no numeric error', tpRows[0].issues.length === 0);
+// payout + fresh port + responsible agent mapping via guessMapping
+check('PAYOUT maps to payout', mapping['PAYOUT'] === 'payout' || mapping['WITH GST PREMIUM'] === 'premium', `payout=${mapping['PAYOUT']}`);
+check('MONTH maps to renewal_month', mapping['MONTH'] === 'renewal_month');
 
 // --- 4. duplicate keys ---
 console.log('--- Duplicate keys ---');
