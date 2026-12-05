@@ -3,15 +3,15 @@
   "functions": {
     "ai-advisor": {
       "hasChanged": false,
-      "hash": "ad302cfe56dd1560f843184f8c4430cfc6926de0ce39546d75c7dd8b2021acb6"
+      "hash": "6857902dadabb1a792ec88c70ca4d2cfb2f5394dbf6f5c4405de899096747d62"
     },
     "ai-business-assistant": {
       "hasChanged": false,
-      "hash": "a634f9d960820f277e6e4dd1617901eddd1c02b9451519af487a1b2fd1521699"
+      "hash": "32403bcf0fd2233b8ca43be85c5cdba17e241aa79b0693ec9ca27f4f018c1f87"
     },
     "document-scanner": {
       "hasChanged": false,
-      "hash": "0698d300cffba011e95336774cc51dd6b1665dd7d444f885490c2c5175065af0"
+      "hash": "3597ed81b379760964f5067637404f38deed13050ccda0f277bac8b77c39eb33"
     },
     "security-audit": {
       "hasChanged": false,

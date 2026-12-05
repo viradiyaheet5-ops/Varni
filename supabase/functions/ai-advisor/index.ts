@@ -6,7 +6,9 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+// Centralized Gemini model config. Default model can be overridden per project
+// by setting the GEMINI_MODEL edge function secret (no code change needed).
+const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
 const SYSTEM_PROMPT = `You are Varni Insurance Advisor, an AI assistant for licensed Indian insurance agents.
@@ -33,6 +35,30 @@ interface GeminiResponse {
   error?: { message?: string };
 }
 
+// Map Gemini API failures to plain-language messages the UI can show directly
+function friendlyGeminiError(status: number, body: string): string {
+  let detail = body.slice(0, 200);
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string; status?: string } };
+    if (parsed.error?.message) detail = parsed.error.message;
+  } catch { /* keep raw text */ }
+
+  switch (status) {
+    case 401:
+    case 403:
+      return `Gemini API key is invalid or lacks permission. Check GEMINI_API_KEY in Supabase edge function secrets. (${detail})`;
+    case 404:
+      return `Gemini model "${GEMINI_MODEL}" is not available for this API key. Try setting the GEMINI_MODEL secret to a supported model. (${detail})`;
+    case 429:
+      return `Gemini API quota exceeded. Wait a moment and try again, or raise the quota in your AI Studio settings. (${detail})`;
+    case 500:
+    case 503:
+      return `Gemini API is temporarily unavailable. Please try again shortly. (${detail})`;
+    default:
+      return `Gemini API error (${status}): ${detail}`;
+  }
+}
+
 async function callGemini(messages: GeminiContent[]): Promise<{ text: string; tokens: number }> {
   const apiKey = Deno.env.get("GEMINI_API_KEY");
   if (!apiKey) {
@@ -53,7 +79,7 @@ async function callGemini(messages: GeminiContent[]): Promise<{ text: string; to
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 200)}`);
+    throw new Error(friendlyGeminiError(res.status, errText));
   }
 
   const data = (await res.json()) as GeminiResponse;
