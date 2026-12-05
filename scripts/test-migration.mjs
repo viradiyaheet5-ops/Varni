@@ -111,15 +111,40 @@ check('dd/mm/yyyy parses to ISO', mappedRows[0].values['renewal_date'] === '2026
 check('FRESH PORT preserved as raw', mappedRows.some((r) => r.rawValues['FRESH PORT'] === 'FP-6'), 'FP-6 in row 6');
 check('HASTAL value carried', mappedRows[1].values['hastak'] === 'HASTAK-Friend-2');
 
-markWarnings(mappedRows);
+markWarnings(mappedRows, fullMapping, 'renewal_format');
 const ambiguous = mappedRows.filter((r) => r.warnings.some((w) => w.message.includes('Ambiguous')));
 console.log(`  ambiguous-date warnings: ${ambiguous.length} rows (expected 0 — day>12 unambiguous)`);
 check('no false ambiguous warnings', ambiguous.length === 0);
 
+// --- 3b. insurance-specific business rules ---
+console.log('--- Insurance business rules ---');
+// rows 1,3,5... have blank HASTAL (odd i) → Our Office warning, no rejection
+const officeRows = mappedRows.filter((r) => r.rawValues['HASTAL'] === undefined || String(r.rawValues['HASTAL'] ?? '').trim() === '');
+check('blank HASTAK rows warned as Our Office', officeRows.length > 0 && officeRows.every((r) => r.warnings.some((w) => w.message.includes('Our Office'))), `${officeRows.length} office rows`);
+// filled HASTAK rows carry no Our Office warning
+const referralRows = mappedRows.filter((r) => String(r.rawValues['HASTAL'] ?? '').trim() !== '');
+check('filled HASTAK rows not warned', referralRows.every((r) => !r.warnings.some((w) => w.message.includes('Our Office'))), `${referralRows.length} referral rows`);
+// rows 1,4,7... (i%3!==2) have blank VEHICAL; row 3 is Motor with blank vehicle → warned
+const motorBlankVehicle = mappedRows.filter((r) => /motor/i.test(String(r.values['policy_category'] ?? '')) && !r.rawValues['VEHICAL']);
+check('motor blank vehicle warned', motorBlankVehicle.length > 0 && motorBlankVehicle.every((r) => r.warnings.some((w) => /Motor policy with blank vehicle/.test(w.message))), `${motorBlankVehicle.length} motor rows`);
+// Life/Health with blank vehicle: no vehicle warning, no error
+const lifeHealthBlankVehicle = mappedRows.filter((r) => /life|health/i.test(String(r.values['policy_category'] ?? '')) && !r.rawValues['VEHICAL']);
+check('life/health blank vehicle not warned', lifeHealthBlankVehicle.every((r) => !r.warnings.some((w) => /vehicle/i.test(w.message))), `${lifeHealthBlankVehicle.length} rows`);
+check('life/health rows still valid', lifeHealthBlankVehicle.filter((r) => r.rowNumber !== 8 && r.rowNumber !== 6).every((r) => r.issues.length === 0));
+// row 13 (excel row 14) blank policy number: mandatory error, not a warning-only row
+const blankPolicyRow = mappedRows.find((r) => r.rowNumber === 14);
+check('blank policy number is an error', blankPolicyRow?.issues.some((i) => i.column === 'Policy Number') === true);
+// blank name row (excel row 8) has error, and importer would never create a customer
+const blankNameRow = mappedRows.find((r) => r.rowNumber === 8);
+check('blank name is an error (no fake customer)', blankNameRow?.issues.some((i) => i.column === 'Customer Name') === true);
+// HASTAL filled value preserved exactly
+check('referral HASTAK preserved', mappedRows[1].values['hastak'] === 'HASTAK-Friend-2');
+
 // truly ambiguous dates: 05/03/2026 has both <= 12
 const ambCsv = 'RENEWAL DATE,NAME,COMPANY NAME,POLICY NUMBER,POLICY DETAIL,SUM INSURED,WITH GST PREMIUM,MOBILE NO.\r\n05/03/2026,Test,Ins,PN1,Life,100000,1000,9876543210';
-const ambRows = mapRows(parseCsvText(ambCsv).sheet, 'renewal_format', { 'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMPANY NAME': 'insurer', 'POLICY NUMBER': 'policy_number', 'POLICY DETAIL': 'policy_category', 'SUM INSURED': 'sum_insured', 'WITH GST PREMIUM': 'premium', 'MOBILE NO.': 'phone' }, false);
-markWarnings(ambRows);
+const ambMapping = { 'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMPANY NAME': 'insurer', 'POLICY NUMBER': 'policy_number', 'POLICY DETAIL': 'policy_category', 'SUM INSURED': 'sum_insured', 'WITH GST PREMIUM': 'premium', 'MOBILE NO.': 'phone' };
+const ambRows = mapRows(parseCsvText(ambCsv).sheet, 'renewal_format', ambMapping, false);
+markWarnings(ambRows, ambMapping, 'renewal_format');
 check('ambiguous date warned', ambRows[0].warnings.some((w) => w.message.includes('Ambiguous')));
 
 // --- 4. duplicate keys ---

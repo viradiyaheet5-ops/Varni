@@ -88,6 +88,7 @@ async function fetchRows(entity: ExportEntity, filters: ExportFilters, selectedI
         expiry_date: p['expiry_date'] ?? '',
         renewal_due: p['renewal_due'] ?? '',
         hastak: details['hastak'] ?? '',
+        business_source: details['business_source'] === 'office' ? 'Our Office' : details['business_source'] === 'referral' ? 'Referral' : '',
         vehicle_details: details['vehicle_details'] ?? '',
         renewal_month: details['renewal_month'] ?? '',
         status: p['status'],
@@ -95,7 +96,7 @@ async function fetchRows(entity: ExportEntity, filters: ExportFilters, selectedI
     }
     const headers = ['customer_name', 'customer_mobile', 'customer_email', 'city', 'policy_number', 'policy_type',
       'insurer', 'product_name', 'premium', 'sum_insured', 'start_date', 'expiry_date', 'renewal_due',
-      'hastak', 'vehicle_details', 'renewal_month', 'status'];
+      'hastak', 'business_source', 'vehicle_details', 'renewal_month', 'status'];
     return { headers, rows: filterCombined(rows, filters, selectedIds) };
   }
 
@@ -115,13 +116,18 @@ async function fetchRows(entity: ExportEntity, filters: ExportFilters, selectedI
 
   let rows = (data ?? []) as unknown as Record<string, unknown>[];
 
-  // attach details-based hastak to policies
+  // attach details-based hastak + business source to policies
   if (entity === 'policies') {
     rows = rows.map((r) => {
       const details = (r['details'] ?? {}) as Record<string, unknown>;
-      return { ...r, hastak: details['hastak'] ?? '' };
+      return {
+        ...r,
+        hastak: details['hastak'] ?? '',
+        business_source: details['business_source'] === 'office' ? 'Our Office' : details['business_source'] === 'referral' ? 'Referral' : '',
+      };
     });
-    if (!cols.includes('hastak')) cols = [...cols, 'hastak'];
+    if (!cols.includes('hastak')) cols = [...cols, 'hastak', 'business_source'];
+    else if (!cols.includes('business_source')) cols = [...cols, 'business_source'];
   }
 
   // post-fetch filters the DB can't easily express

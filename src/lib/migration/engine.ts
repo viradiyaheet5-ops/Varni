@@ -313,14 +313,11 @@ export function mapRows(
 
     if (Object.keys(rawValues).length > 0) values['_raw'] = rawValues;
 
-    // required field check — skipped for renewal_format: blank name/policy/etc.
-    // there are downgraded to review warnings by markWarnings, so otherwise-valid
-    // rows (e.g. Life/Health without a vehicle, office policies) still import
-    if (module !== 'renewal_format') {
-      for (const col of moduleCols) {
-        if (col.required && (values[col.dbColumn] === undefined || values[col.dbColumn] === null || values[col.dbColumn] === '')) {
-          issues.push({ row: rowNumber, column: col.label, message: `${col.label} is required but missing or blank` });
-        }
+    // required field check (name, policy number, insurer etc. — rows missing
+    // these are flagged for correction, never imported with invented values)
+    for (const col of moduleCols) {
+      if (col.required && (values[col.dbColumn] === undefined || values[col.dbColumn] === null || values[col.dbColumn] === '')) {
+        issues.push({ row: rowNumber, column: col.label, message: `${col.label} is required but missing or blank` });
       }
     }
 
@@ -342,14 +339,12 @@ export function markWarnings(rows: MappedRow[], mapping?: HeaderMapping, module?
   const isMotor = (r: MappedRow): boolean =>
     /motor|car|bike|scooter|vehicle|two.wheeler|four.wheeler/.test(String(r.values['policy_category'] ?? '').toLowerCase());
 
-  // blank-but-mapped fields: warn for review instead of rejecting the row
+  // blank-but-mapped optional fields: warn for review instead of rejecting the row
   const BLANK_MESSAGES: Record<string, string> = {
-    first_name: 'Customer name is blank — imported as an office policy, review after import',
-    policy_number: 'Policy number is blank — review after import',
-    insurer: 'Insurance company is blank — review after import',
     premium: 'Premium is blank',
     sum_insured: 'Sum insured is blank',
     renewal_date: 'Renewal date is blank',
+    phone: 'Mobile number is blank',
   };
 
   for (const r of rows) {
@@ -367,6 +362,23 @@ export function markWarnings(rows: MappedRow[], mapping?: HeaderMapping, module?
         }
       }
     }
+    if (mapping && module === 'renewal_format') {
+      for (const [header, dbCol] of Object.entries(mapping)) {
+        if (dbCol.startsWith('_')) continue; // links, preserved and custom columns
+        if (r.rawValues[header] !== undefined) continue; // cell has a value
+        if (dbCol === 'hastak') {
+          r.warnings.push({ row: r.rowNumber, column: header, message: 'HASTAK is blank — recorded as "Our Office" (direct business)' });
+        } else if (dbCol === 'vehicle_details') {
+          // Life/Health never need a vehicle; only review Motor
+          if (isMotor(r)) {
+            r.warnings.push({ row: r.rowNumber, column: header, message: 'Motor policy with blank vehicle details — review' });
+          }
+        } else if (BLANK_MESSAGES[dbCol]) {
+          r.warnings.push({ row: r.rowNumber, column: header, message: BLANK_MESSAGES[dbCol] });
+        }
+      }
+    }
+
     // suspicious vehicle text: digits-free or very short entries
     const veh = r.values['_raw_vehicle'] ?? r.values['vehicle_details'];
     if (typeof veh === 'string' && veh.trim() && veh.replace(/\s/g, '').length < 4) {

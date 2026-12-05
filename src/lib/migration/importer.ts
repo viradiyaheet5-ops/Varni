@@ -271,8 +271,12 @@ export function splitRenewalRow(row: MappedRow): RenewalSplit {
   }
 
   // preserved raw values + HASTAK + reference + month + vehicle go in details JSON
-  const details: Record<string, unknown> = {};
-  if (v['hastak']) details['hastak'] = v['hastak'];
+  // HASTAK rule: blank = direct office business, filled = referred by that agent/friend
+  const hastakRaw = String(v['hastak'] ?? '').trim();
+  const details: Record<string, unknown> = {
+    hastak: hastakRaw || 'Our Office',
+    business_source: hastakRaw ? 'referral' : 'office',
+  };
   if (v['renewal_month']) details['renewal_month'] = v['renewal_month'];
   if (v['vehicle_details']) details['vehicle_details'] = v['vehicle_details'];
   if (v['reference']) details['reference'] = v['reference'];
@@ -315,9 +319,38 @@ export async function runRenewalFormatImport(
 
   let done = 0;
   for (const row of rows) {
+    // policy number + insurer are mandatory: without them no complete policy can
+    // be imported, so reject the row BEFORE creating any customer record
+    const polNumPre = String(row.values['policy_number'] ?? '').trim();
+    const insurerPre = String(row.values['insurer'] ?? '').trim();
+    if (!polNumPre || !insurerPre) {
+      result.errors.push({
+        module: 'renewal_format', rowNumber: row.rowNumber,
+        message: `Policy number and insurance company are required${!polNumPre ? ' — policy number is blank' : ''}${!insurerPre ? ' — insurance company is blank' : ''}`,
+      });
+      result.skipped++;
+      done++;
+      onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
+      continue;
+    }
+
     const split = splitRenewalRow(row);
     let customerId: string | undefined;
     let customerWasNew = false;
+
+    // --- resolve policy key first: skip rows whose policy already exists BEFORE
+    // creating any customer, so no orphan/dummy customer is ever inserted ---
+    const polNum = polNumPre.replace(/\s+/g, '').toUpperCase();
+    const insurer = insurerPre.toUpperCase();
+    const polKey = `${polNum}|${insurer}`;
+    const existingPolId = policyCache.get(polKey);
+
+    if (existingPolId && options.policyDuplicateAction === 'skip') {
+      result.skipped++;
+      done++;
+      onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
+      continue;
+    }
 
     // --- resolve customer ---
     const phone = typeof split.customerValues['phone'] === 'string' ? (split.customerValues['phone'] as string) : null;
@@ -344,9 +377,9 @@ export async function runRenewalFormatImport(
         customerWasNew = true;
       }
     } else {
-      // brand new customer — required fields must exist
+      // brand new customer — a real name is mandatory; never invent one
       if (!split.customerValues['first_name']) {
-        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: 'Customer name is missing' });
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: 'Customer name is required — row skipped, no customer created' });
         result.skipped++;
         done++;
         onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
@@ -375,14 +408,7 @@ export async function runRenewalFormatImport(
     if (customerWasNew) result.imported++;
 
     // --- resolve policy ---
-    const polNum = String(split.policyValues['policy_number'] ?? '').trim();
-    const insurer = String(split.policyValues['insurer'] ?? '').trim();
-    const polKey = polNum && insurer ? `${polNum.replace(/\s+/g, '').toUpperCase()}|${insurer.toUpperCase()}` : null;
-    const existingPolId = polKey ? policyCache.get(polKey) : undefined;
-
-    if (existingPolId && options.policyDuplicateAction === 'skip') {
-      result.skipped++;
-    } else if (existingPolId && options.policyDuplicateAction === 'update') {
+    if (existingPolId && options.policyDuplicateAction === 'update') {
       const patch: Record<string, unknown> = { ...split.policyValues, customer_id: customerId };
       patch['details'] = split.details;
       const { error } = await supabase.from('policies').update(patch).eq('id', existingPolId);
@@ -396,13 +422,9 @@ export async function runRenewalFormatImport(
       const { error } = await supabase.from('policies').insert(payload);
       if (error) {
         result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Policy insert: ${error.message}` });
-        // roll back the just-created customer only if we created it for this policy
-        if (customerWasNew && !phone) {
-          // keep the customer anyway — partial data is safer than deletion
-        }
       } else {
         result.imported++;
-        if (polKey) policyCache.set(polKey, 'just_imported');
+        policyCache.set(polKey, 'just_imported');
       }
     }
 

@@ -188,7 +188,7 @@ export default function ExcelMigration() {
       if (!a.module) continue;
       const sheet = workbook.sheets.find((s) => s.name === sheetName)!;
       let rows = mapRows(sheet, a.module, a.mapping, a.includeLinks);
-      markWarnings(rows);
+      markWarnings(rows, a.mapping, a.module);
       if (testMode && rows.length > 5) rows = rows.slice(0, 5);
 
       const counts = {
