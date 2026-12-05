@@ -257,7 +257,7 @@ export function splitRenewalRow(row: MappedRow): RenewalSplit {
   if (v['insurer']) policyValues['insurer'] = v['insurer'];
   if (v['premium'] !== undefined && v['premium'] !== null) policyValues['premium'] = v['premium'];
   if (v['sum_insured'] !== undefined && v['sum_insured'] !== null) policyValues['coverage_amount'] = v['sum_insured'];
-  if (v['renewal_date']) policyValues['renewal_due'] = v['renewal_date'];
+  if (v['renewal_date']) policyValues['expiry_date'] = v['renewal_date'];
 
   // policy category -> policy_type enum where recognizable, product_name always
   const cat = String(v['policy_category'] ?? '').trim();

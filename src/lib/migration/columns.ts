@@ -121,7 +121,7 @@ const RENEWAL_FORMAT_COLUMNS: ColumnDef[] = [
   { dbColumn: 'policy_category', label: 'Policy Category', type: 'text', aliases: ['policy detail', 'policy details', 'policy category', 'category', 'product', 'plan'] },
   { dbColumn: 'sum_insured', label: 'Sum Insured', type: 'number', aliases: ['sum insured', 'sum assured', 'coverage', 'coverage amount', 'idv'] },
   { dbColumn: 'premium', label: 'Premium', type: 'number', aliases: ['with gst premium', 'premium', 'premium amount', 'premium with gst', 'total premium'] },
-  { dbColumn: 'renewal_date', label: 'Renewal Date', type: 'date', aliases: ['renewal date', 'renewal due', 'due date', 'expiry date', 'next renewal'] },
+  { dbColumn: 'renewal_date', label: 'Renewal Due Date', type: 'date', aliases: ['renewal date', 'renewal due', 'renewal due date', 'due date', 'expiry date', 'next renewal'] },
   { dbColumn: 'renewal_month', label: 'Renewal Month', type: 'text', aliases: ['month', 'renewal month', 'renewal mth'] },
   // HASTAK: the referring agent/friend (HASTAL is the legacy misspelling)
   { dbColumn: 'hastak', label: 'HASTAK (Referring Agent/Friend)', type: 'text', aliases: ['hastak', 'hastal', 'hast hak', 'referral agent', 'referring agent', 'agent friend'] },

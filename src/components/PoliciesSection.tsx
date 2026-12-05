@@ -139,7 +139,7 @@ export default function PoliciesSection({ customer, policies, onChanged }: Polic
                 )}
                 {policy.expiry_date && (
                   <div className="flex items-center gap-1 text-slate-600">
-                    Expiry: <span className="font-medium text-slate-900">{formatDate(policy.expiry_date)}</span>
+                    Renewal Due: <span className="font-medium text-slate-900">{formatDate(policy.expiry_date)}</span>
                   </div>
                 )}
               </div>
@@ -436,11 +436,8 @@ export function PolicyForm({ customerId, initial, onClose, onSaved }: {
           <FormField label="Start Date">
             <input type="date" value={data.start_date ?? ''} onChange={(e) => update('start_date', e.target.value)} className={inputClass} />
           </FormField>
-          <FormField label="Expiry Date">
+          <FormField label="Renewal Due Date">
             <input type="date" value={data.expiry_date ?? ''} onChange={(e) => update('expiry_date', e.target.value)} className={inputClass} />
-          </FormField>
-          <FormField label="Renewal Due">
-            <input type="date" value={data.renewal_due ?? ''} onChange={(e) => update('renewal_due', e.target.value)} className={inputClass} />
           </FormField>
         </div>
 

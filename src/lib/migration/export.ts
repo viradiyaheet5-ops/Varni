@@ -214,8 +214,8 @@ const IMPORT_TEMPLATES: Record<string, { headers: string[]; sample: (string | nu
     sample: ['Rajesh Patel', '9876543210', 'rajesh@example.com', '1985-03-14', 'Ahmedabad', 'Gujarat', 'B-12 Satellite', 'Preferred customer'],
   },
   policies: {
-    headers: ['Policy Number', 'Policy Type (life/health/motor/general)', 'Insurance Company', 'Product Name', 'Premium', 'Sum Insured', 'Start Date', 'Expiry Date', 'Renewal Due', 'Status', 'HASTAK', 'Notes'],
-    sample: ['POL/2026/00123', 'health', 'LIC of India', 'Jeevan Anand', 12500, 500000, '2025-04-01', '2026-03-31', '2026-03-20', 'active', 'Bhaveshbhai', 'Via referral'],
+    headers: ['Policy Number', 'Policy Type (life/health/motor/general)', 'Insurance Company', 'Product Name', 'Premium', 'Sum Insured', 'Start Date', 'Renewal Due Date', 'Status', 'HASTAK', 'Notes'],
+    sample: ['POL/2026/00123', 'health', 'LIC of India', 'Jeevan Anand', 12500, 500000, '2025-04-01', '2026-03-31', 'active', 'Bhaveshbhai', 'Via referral'],
   },
   vehicles: {
     headers: ['Registration Number', 'Make', 'Model', 'Variant', 'Year', 'Fuel Type', 'Chassis Number', 'Engine Number', 'Insurance Expiry', 'Notes'],

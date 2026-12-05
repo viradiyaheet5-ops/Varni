@@ -346,7 +346,7 @@ export function markWarnings(rows: MappedRow[], mapping?: HeaderMapping, module?
     premium: 'Premium is blank',
     payout: 'Payout (commission) is blank',
     sum_insured: 'Sum insured is blank',
-    renewal_date: 'Renewal date is blank',
+    renewal_date: 'Renewal due date is blank',
     phone: 'Mobile number is blank',
   };
 
