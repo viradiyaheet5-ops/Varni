@@ -1,0 +1,135 @@
+/* Test harness: exercises csv.ts + engine.ts with a 36-row CSV in the user's renewal format. */
+import { readFileSync } from 'node:fs';
+import { parseCsvText, detectDelimiter } from '../src/lib/migration/csv.ts';
+import { guessMapping, mapRows, markWarnings, customerKey, policyKey } from '../src/lib/migration/engine.ts';
+
+let pass = 0;
+let fail = 0;
+function check(name, cond, detail = '') {
+  if (cond) { pass++; console.log(`  ok: ${name}`); }
+  else { fail++; console.log(`FAIL: ${name}${detail ? ' — ' + detail : ''}`); }
+}
+
+// --- build the 36-row CSV in the user's exact format ---
+const rowsData = [];
+for (let i = 1; i <= 36; i++) {
+  const dmy = i <= 12 ? `0${i}/01/2026` : i <= 24 ? `${i - 12}/02/2026` : `${i - 24}/03/2026`;
+  rowsData.push({
+    'RENEWAL DATE': dmy,
+    'NAME': i === 7 ? '' : `Customer ${i} Patel`, // row 7 missing name
+    'COMPANY NAME': i % 3 === 0 ? 'LIC of India' : i % 3 === 1 ? 'ICICI Lombard' : 'Star Health',
+    'POLICY NUMBER': i === 13 ? '' : `POL/2026/${String(1000 + i)}`,
+    'POLICY DETAIL': i % 3 === 0 ? 'Jeevan Anand (Life)' : i % 3 === 1 ? 'Health Optima Restore' : 'Motor Car Comprehensive',
+    'SUM INSURED': i % 4 === 0 ? '5,00,000' : `${100000 + i * 1000}`,
+    'WITH GST PREMIUM': i % 5 === 0 ? '₹18,600' : `${5000 + i * 100}`,
+    'FRESH PORT': i % 6 === 0 ? `FP-${i}` : '',
+    'MOBILE NO.': i === 5 ? '12' : `9${String(876543210 + i).slice(0, 9)}`, // row 5 bad mobile
+    'CODE DETAILS': i % 4 === 0 ? `CD-${i}` : '',
+    'MONTH': ['Jan', 'Feb', 'Mar'][Math.floor((i - 1) / 12)],
+    'VEHICAL': i % 3 === 2 ? `GJ01AB${1234 + i}` : '',
+    'HASTAL': i % 2 === 0 ? `HASTAK-Friend-${i}` : '',
+    'REFERENCE': i % 7 === 0 ? `Ref note ${i}` : '',
+    '_unknown_extra': i % 8 === 0 ? `mystery ${i}` : '',
+  });
+}
+const esc = (v) => {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const HEADERS = ['RENEWAL DATE','NAME','COMPANY NAME','POLICY NUMBER','POLICY DETAIL','SUM INSURED','WITH GST PREMIUM','FRESH PORT','MOBILE NO.','CODE DETAILS','MONTH','VEHICAL','HASTAL','REFERENCE','_unknown_extra'];
+const csv = [HEADERS.join(','), ...rowsData.map((r) => HEADERS.map((h) => esc(r[h])).join(','))].join('\r\n');
+
+// --- 1. delimiter + parse ---
+console.log('--- CSV parsing ---');
+check('delimiter detects comma', detectDelimiter(csv) === ',');
+const parsed = parseCsvText(csv, 'test.csv');
+check('36 data rows parsed', parsed.sheet.rows.length === 36, `got ${parsed.sheet.rows.length}`);
+check('14 headers parsed', parsed.sheet.headers.length === 14, `got ${parsed.sheet.headers.length}`);
+check('headers exact', parsed.sheet.headers[0] === 'RENEWAL DATE' && parsed.sheet.headers[12] === 'HASTAL');
+check('row values present', parsed.sheet.rows[0]['NAME'] === 'Customer 1 Patel');
+check('CRLF handled', parsed.sheet.rows[35]['NAME'] === 'Customer 36 Patel');
+
+// semicolon variant
+const semiCsv = csv.replace(/,/g, ';');
+check('semicolon delimiter detected', detectDelimiter(semiCsv) === ';');
+const semiParsed = parseCsvText(semiCsv);
+check('semicolon parses 36 rows', semiParsed.sheet.rows.length === 36, `got ${semiParsed.sheet.rows.length}`);
+
+// tab variant
+const tabCsv = csv.replace(/,/g, '\t');
+check('tab delimiter detected', detectDelimiter(tabCsv) === '\t');
+
+// BOM
+const bomCsv = '\uFEFF' + csv;
+const bomParsed = parseCsvText(bomCsv);
+check('BOM stripped', bomParsed.hadBom === true);
+check('BOM header clean', bomParsed.sheet.headers[0] === 'RENEWAL DATE');
+
+// quoted fields containing commas
+const quotedCsv = 'NAME,MOBILE NO.\r\n"Patel, Rajesh",9876543210\r\n"Gujarat, Agents",9999999999';
+const quotedParsed = parseCsvText(quotedCsv);
+check('quoted commas parsed', quotedParsed.sheet.rows[0]['NAME'] === 'Patel, Rajesh');
+
+// Gujarati text
+const gujCsv = 'NAME,MOBILE NO.\r\nરાજેશ પટેલ,9876543210';
+const gujParsed = parseCsvText(gujCsv);
+check('Gujarati text preserved', gujParsed.sheet.rows[0]['NAME'] === 'રાજેશ પટેલ');
+
+// blank rows skipped
+const blankCsv = 'A,B\r\n1,2\r\n\r\n3,4\r\n,';
+const blankParsed = parseCsvText(blankCsv);
+check('blank rows skipped', blankParsed.sheet.rows.length === 2, `got ${blankParsed.sheet.rows.length}`);
+
+// --- 2. mapping ---
+console.log('--- Column mapping ---');
+const mapping = guessMapping(parsed.sheet, 'renewal_format', 'primary');
+const expectMap = {
+  'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMPANY NAME': 'insurer',
+  'POLICY NUMBER': 'policy_number', 'POLICY DETAIL': 'policy_category',
+  'SUM INSURED': 'sum_insured', 'WITH GST PREMIUM': 'premium',
+  'MOBILE NO.': 'phone', 'MONTH': 'renewal_month', 'VEHICAL': 'vehicle_details',
+  'HASTAL': 'hastak', 'REFERENCE': 'reference',
+};
+for (const [h, db] of Object.entries(expectMap)) {
+  check(`maps ${h} -> ${db}`, mapping[h] === db, `got ${mapping[h] ?? 'nothing'}`);
+}
+check('FRESH PORT not auto-mapped (preserved)', mapping['FRESH PORT'] === undefined || mapping['FRESH PORT'] === '_preserve' || mapping['FRESH PORT'] === '');
+check('CODE DETAILS not auto-mapped (preserved)', mapping['CODE DETAILS'] === undefined || mapping['CODE DETAILS'] === '_preserve' || mapping['CODE DETAILS'] === '');
+
+// --- 3. validation ---
+console.log('--- Validation ---');
+// preserve mapping: map FRESH PORT + CODE DETAILS to _preserve explicitly
+const fullMapping = { ...mapping, 'FRESH PORT': '_preserve', 'CODE DETAILS': '_preserve' };
+const mappedRows = mapRows(parsed.sheet, 'renewal_format', fullMapping, false);
+check('36 rows mapped', mappedRows.length === 36);
+check('row numbers start at 2', mappedRows[0].rowNumber === 2);
+check('row 7 missing name flagged', mappedRows.some((r) => r.rowNumber === 8 && r.issues.some((i) => i.column === 'Customer Name')), 'row 8 (excel) should flag missing name');
+check('row 5 bad mobile flagged', mappedRows.some((r) => r.rowNumber === 6 && r.issues.some((i) => i.message.includes('Invalid mobile'))));
+check('Indian number format parses (5,00,000)', typeof mappedRows[3].values['sum_insured'] === 'number', `got ${mappedRows[3].values['sum_insured']}`);
+check('rupee symbol parses', typeof mappedRows[4].values['premium'] === 'number', `got ${mappedRows[4].values['premium']}`);
+check('dd/mm/yyyy parses to ISO', mappedRows[0].values['renewal_date'] === '2026-01-01', `got ${mappedRows[0].values['renewal_date']}`);
+check('FRESH PORT preserved as raw', mappedRows.some((r) => r.rawValues['FRESH PORT'] === 'FP-6'), 'FP-6 in row 6');
+check('HASTAL value carried', mappedRows[1].values['hastak'] === 'HASTAK-Friend-2');
+
+markWarnings(mappedRows);
+const ambiguous = mappedRows.filter((r) => r.warnings.some((w) => w.message.includes('Ambiguous')));
+console.log(`  ambiguous-date warnings: ${ambiguous.length} rows (expected 0 — day>12 unambiguous)`);
+check('no false ambiguous warnings', ambiguous.length === 0);
+
+// truly ambiguous dates: 05/03/2026 has both <= 12
+const ambCsv = 'RENEWAL DATE,NAME,COMPANY NAME,POLICY NUMBER,POLICY DETAIL,SUM INSURED,WITH GST PREMIUM,MOBILE NO.\r\n05/03/2026,Test,Ins,PN1,Life,100000,1000,9876543210';
+const ambRows = mapRows(parseCsvText(ambCsv).sheet, 'renewal_format', { 'RENEWAL DATE': 'renewal_date', 'NAME': 'first_name', 'COMPANY NAME': 'insurer', 'POLICY NUMBER': 'policy_number', 'POLICY DETAIL': 'policy_category', 'SUM INSURED': 'sum_insured', 'WITH GST PREMIUM': 'premium', 'MOBILE NO.': 'phone' }, false);
+markWarnings(ambRows);
+check('ambiguous date warned', ambRows[0].warnings.some((w) => w.message.includes('Ambiguous')));
+
+// --- 4. duplicate keys ---
+console.log('--- Duplicate keys ---');
+check('customer key = phone', customerKey(mappedRows[0]) === mappedRows[0].values['phone']);
+const dupRows = [...mappedRows, mappedRows[0]];
+const seen = new Set();
+let dupCount = 0;
+for (const r of dupRows) { const k = customerKey(r); if (k && seen.has(k)) dupCount++; else if (k) seen.add(k); }
+check('in-file duplicate detected', dupCount === 1, `got ${dupCount}`);
+
+console.log(`\n=== ${pass} passed, ${fail} failed ===`);
+if (fail > 0) process.exit(1);

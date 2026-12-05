@@ -2,7 +2,6 @@ import { supabase } from '@/lib/supabase';
 import { MODULES, type ModuleKey } from './columns';
 import type { MappedRow, ModulePreview } from './engine';
 import { customerKey, policyKey, vehicleKey, markInFileDuplicates } from './engine';
-import type { Customer, Policy, Vehicle, RenewalTask, Activity, Commission } from '@/types';
 
 export interface ImportError {
   module: ModuleKey;
@@ -25,45 +24,43 @@ export interface ImportProgress {
   phase: 'checking' | 'importing' | 'done' | 'error';
 }
 
-export interface ImportHistoryEntry {
-  module: ModuleKey;
-  imported: number;
-  updated: number;
-  skipped: number;
-}
-
 export const IMPORT_BATCH_SIZE = 50;
 
 // ---------- existing-data lookup for duplicate detection ----------
 
 export async function fetchExistingKeys(): Promise<{
   customerPhones: Map<string, string>;
+  customerNames: Map<string, string>;
   policyNumbers: Map<string, string>;
   vehicleRegNos: Map<string, string>;
 }> {
   const customerPhones = new Map<string, string>();
+  const customerNames = new Map<string, string>();
   const policyNumbers = new Map<string, string>();
   const vehicleRegNos = new Map<string, string>();
 
-  const { data: customers, error: e1 } = await supabase.from('customers').select('id, phone');
+  const { data: customers, error: e1 } = await supabase.from('customers').select('id, phone, first_name, last_name');
   if (e1) throw e1;
-  for (const c of (customers ?? []) as Pick<Customer, 'id' | 'phone'>[]) {
-    customerPhones.set(c.phone.replace(/\D/g, ''), c.id);
+  for (const c of (customers ?? []) as { id: string; phone: string; first_name: string; last_name: string | null }[]) {
+    if (c.phone) customerPhones.set(c.phone.replace(/\D/g, ''), c.id);
+    const name = `${c.first_name} ${c.last_name ?? ''}`.trim().toLowerCase();
+    if (name) customerNames.set(name, c.id);
   }
 
-  const { data: policies, error: e2 } = await supabase.from('policies').select('id, policy_number');
+  const { data: policies, error: e2 } = await supabase.from('policies').select('id, policy_number, insurer');
   if (e2) throw e2;
-  for (const p of (policies ?? []) as Pick<Policy, 'id' | 'policy_number'>[]) {
-    policyNumbers.set(p.policy_number.replace(/\s+/g, '').toUpperCase(), p.id);
+  for (const p of (policies ?? []) as { id: string; policy_number: string; insurer: string }[]) {
+    // duplicate = policy number + insurer (same number can exist at two insurers)
+    policyNumbers.set(`${p.policy_number.replace(/\s+/g, '').toUpperCase()}|${p.insurer.trim().toUpperCase()}`, p.id);
   }
 
   const { data: vehicles, error: e3 } = await supabase.from('vehicles').select('id, registration_number');
   if (e3) throw e3;
-  for (const v of (vehicles ?? []) as Pick<Vehicle, 'id' | 'registration_number'>[]) {
+  for (const v of (vehicles ?? []) as { id: string; registration_number: string }[]) {
     vehicleRegNos.set(v.registration_number.replace(/\s+/g, '').toUpperCase(), v.id);
   }
 
-  return { customerPhones, policyNumbers, vehicleRegNos };
+  return { customerPhones, customerNames, policyNumbers, vehicleRegNos };
 }
 
 function keyFnFor(module: ModuleKey): ((r: MappedRow) => string | null) | null {
@@ -77,7 +74,7 @@ function keyFnFor(module: ModuleKey): ((r: MappedRow) => string | null) | null {
 
 export function matchExistingDuplicates(
   preview: ModulePreview,
-  existing: { customerPhones: Map<string, string>; policyNumbers: Map<string, string>; vehicleRegNos: Map<string, string> },
+  existing: { customerPhones: Map<string, string>; customerNames: Map<string, string>; policyNumbers: Map<string, string>; vehicleRegNos: Map<string, string> },
 ): void {
   const keyFn = keyFnFor(preview.module);
   if (!keyFn) return;
@@ -89,7 +86,14 @@ export function matchExistingDuplicates(
   for (const row of preview.rows) {
     const k = keyFn(row);
     if (!k) continue;
-    const existingId = map.get(k);
+    // policies: also try matching without insurer if number+insurer not found
+    let existingId: string | undefined = map.get(k);
+    if (!existingId && preview.module === 'policies') {
+      const numOnly = k.split('|')[0];
+      for (const [key, id] of existing.policyNumbers.entries()) {
+        if (key.startsWith(`${numOnly}|`)) { existingId = id; break; }
+      }
+    }
     if (existingId) {
       row.duplicateStatus = 'existing_match';
       row.existingId = existingId;
@@ -154,8 +158,14 @@ export async function runModuleImport(
     const payload = batch.map((b) => b.values);
     const { data, error } = await supabase.from(table).insert(payload).select('id');
     if (error) {
+      // fall back to row-by-row so one bad row doesn't lose the whole batch
       for (const b of batch) {
-        result.errors.push({ module, rowNumber: b.row.rowNumber, message: error.message });
+        const { error: rowErr } = await supabase.from(table).insert(b.values);
+        if (rowErr) {
+          result.errors.push({ module, rowNumber: b.row.rowNumber, message: rowErr.message });
+        } else {
+          result.imported++;
+        }
       }
     } else if (data) {
       result.imported += data.length;
@@ -179,7 +189,251 @@ export async function runModuleImport(
   return result;
 }
 
-// ---------- import history (audit_logs) ----------
+// ---------- renewal-format dual import: customer + policy per row ----------
+
+interface RenewalSplit {
+  customerValues: Record<string, unknown>;
+  policyValues: Record<string, unknown>;
+  raw: Record<string, unknown>;
+}
+
+export function splitRenewalRow(row: MappedRow): RenewalSplit {
+  const v = row.values;
+  const raw = (v['_raw'] as Record<string, unknown> | undefined) ?? {};
+  const name = String(v['first_name'] ?? '').trim();
+
+  const customerValues: Record<string, unknown> = {};
+  if (name) {
+    // split "First Last" — the CRM requires first_name; extra words go to last_name
+    const parts = name.split(/\s+/);
+    customerValues['first_name'] = parts[0];
+    if (parts.length > 1) customerValues['last_name'] = parts.slice(1).join(' ');
+  }
+  if (v['phone']) customerValues['phone'] = v['phone'];
+
+  const policyValues: Record<string, unknown> = {};
+  if (v['policy_number']) policyValues['policy_number'] = v['policy_number'];
+  if (v['insurer']) policyValues['insurer'] = v['insurer'];
+  if (v['premium'] !== undefined && v['premium'] !== null) policyValues['premium'] = v['premium'];
+  if (v['sum_insured'] !== undefined && v['sum_insured'] !== null) policyValues['coverage_amount'] = v['sum_insured'];
+  if (v['renewal_date']) policyValues['renewal_due'] = v['renewal_date'];
+
+  // policy category -> policy_type enum where recognizable, product_name always
+  const cat = String(v['policy_category'] ?? '').trim();
+  if (cat) {
+    policyValues['product_name'] = cat;
+    const lower = cat.toLowerCase();
+    if (lower.includes('life')) policyValues['policy_type'] = 'life';
+    else if (lower.includes('health') || lower.includes('mediclam') || lower.includes('mediclaim')) policyValues['policy_type'] = 'health';
+    else if (lower.includes('motor') || lower.includes('car') || lower.includes('bike') || lower.includes('vehicle')) policyValues['policy_type'] = 'motor';
+    else policyValues['policy_type'] = 'general';
+  }
+
+  // preserved raw values + HASTAK + reference + month + vehicle go in details JSON
+  const details: Record<string, unknown> = {};
+  if (v['hastak']) details['hastak'] = v['hastak'];
+  if (v['renewal_month']) details['renewal_month'] = v['renewal_month'];
+  if (v['vehicle_details']) details['vehicle_details'] = v['vehicle_details'];
+  if (v['reference']) details['reference'] = v['reference'];
+  if (Object.keys(raw).length > 0) details['import_raw'] = raw;
+
+  const notesParts: string[] = [];
+  if (v['reference']) notesParts.push(`Reference: ${v['reference']}`);
+  if (v['vehicle_details']) notesParts.push(`Vehicle: ${v['vehicle_details']}`);
+  if (v['hastak']) notesParts.push(`HASTAK: ${v['hastak']}`);
+  if (v['renewal_month']) notesParts.push(`Month: ${v['renewal_month']}`);
+  if (notesParts.length > 0) policyValues['notes'] = notesParts.join(' | ');
+
+  return { customerValues, policyValues, details };
+}
+
+export interface RenewalFormatOptions {
+  // what to do when the customer already exists in the CRM
+  duplicateAction: 'skip' | 'update' | 'new';
+  // what to do when the policy (number+insurer) already exists
+  policyDuplicateAction: 'skip' | 'update' | 'new';
+}
+
+export async function runRenewalFormatImport(
+  preview: ModulePreview,
+  existing: { customerPhones: Map<string, string>; customerNames: Map<string, string>; policyNumbers: Map<string, string> },
+  options: RenewalFormatOptions,
+  onProgress: (p: ImportProgress) => void,
+): Promise<ModuleImportResult> {
+  const result: ModuleImportResult = { module: 'renewal_format', imported: 0, updated: 0, skipped: 0, errors: [] };
+  const rows = preview.rows.filter((r) => r.action !== 'skip');
+  const total = rows.length;
+
+  onProgress({ module: 'renewal_format', done: 0, total, phase: 'checking' });
+
+  // cache lookups to avoid re-fetching per row
+  const phoneCache = new Map(existing.customerPhones);
+  const nameCache = new Map(existing.customerNames);
+  const policyCache = new Map(existing.policyNumbers);
+
+  let done = 0;
+  for (const row of rows) {
+    const split = splitRenewalRow(row);
+    let customerId: string | undefined;
+    let customerWasNew = false;
+
+    // --- resolve customer ---
+    const phone = typeof split.customerValues['phone'] === 'string' ? (split.customerValues['phone'] as string) : null;
+    const name = String(split.customerValues['first_name'] ?? '').trim().toLowerCase();
+    const existingCustId = phone ? phoneCache.get(phone) : name ? nameCache.get(name) : undefined;
+
+    if (existingCustId && options.duplicateAction === 'skip') {
+      customerId = existingCustId;
+    } else if (existingCustId && options.duplicateAction === 'update') {
+      const patch: Record<string, unknown> = {};
+      if (split.customerValues['phone']) patch['phone'] = split.customerValues['phone'];
+      if (split.customerValues['last_name']) patch['last_name'] = split.customerValues['last_name'];
+      if (Object.keys(patch).length > 0) {
+        const { error } = await supabase.from('customers').update(patch).eq('id', existingCustId);
+        if (error) result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Customer update: ${error.message}` });
+      }
+      customerId = existingCustId;
+    } else if (existingCustId && options.duplicateAction === 'new') {
+      const { data, error } = await supabase.from('customers').insert(split.customerValues).select('id').single();
+      if (error) {
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Customer insert: ${error.message}` });
+      } else {
+        customerId = data!.id;
+        customerWasNew = true;
+      }
+    } else {
+      // brand new customer — required fields must exist
+      if (!split.customerValues['first_name']) {
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: 'Customer name is missing' });
+        result.skipped++;
+        done++;
+        onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
+        continue;
+      }
+      const insertPayload = { ...split.customerValues };
+      if (!insertPayload['phone']) insertPayload['phone'] = '';
+      const { data, error } = await supabase.from('customers').insert(insertPayload).select('id').single();
+      if (error) {
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Customer insert: ${error.message}` });
+      } else {
+        customerId = data!.id;
+        customerWasNew = true;
+        if (phone) phoneCache.set(phone, customerId);
+        if (name) nameCache.set(name, customerId);
+      }
+    }
+
+    if (!customerId) {
+      // customer failed — policy can't be linked, count as error not silent skip
+      done++;
+      onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
+      continue;
+    }
+    if (customerWasNew) result.imported++;
+
+    // --- resolve policy ---
+    const polNum = String(split.policyValues['policy_number'] ?? '').trim();
+    const insurer = String(split.policyValues['insurer'] ?? '').trim();
+    const polKey = polNum && insurer ? `${polNum.replace(/\s+/g, '').toUpperCase()}|${insurer.toUpperCase()}` : null;
+    const existingPolId = polKey ? policyCache.get(polKey) : undefined;
+
+    if (existingPolId && options.policyDuplicateAction === 'skip') {
+      result.skipped++;
+    } else if (existingPolId && options.policyDuplicateAction === 'update') {
+      const patch: Record<string, unknown> = { ...split.policyValues, customer_id: customerId };
+      patch['details'] = split.details;
+      const { error } = await supabase.from('policies').update(patch).eq('id', existingPolId);
+      if (error) {
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Policy update: ${error.message}` });
+      } else {
+        result.updated++;
+      }
+    } else {
+      const payload = { ...split.policyValues, customer_id: customerId, details: split.details };
+      const { error } = await supabase.from('policies').insert(payload);
+      if (error) {
+        result.errors.push({ module: 'renewal_format', rowNumber: row.rowNumber, message: `Policy insert: ${error.message}` });
+        // roll back the just-created customer only if we created it for this policy
+        if (customerWasNew && !phone) {
+          // keep the customer anyway — partial data is safer than deletion
+        }
+      } else {
+        result.imported++;
+        if (polKey) policyCache.set(polKey, 'just_imported');
+      }
+    }
+
+    done++;
+    onProgress({ module: 'renewal_format', done, total, phase: 'importing' });
+  }
+
+  onProgress({ module: 'renewal_format', done: total, total, phase: result.errors.length ? 'error' : 'done' });
+  return result;
+}
+
+// ---------- import history (import_jobs + audit_logs) ----------
+
+export interface ImportJobRecord {
+  id: string;
+  file_name: string;
+  status: string;
+  imported_count: number;
+  updated_count: number;
+  skipped_count: number;
+  error_count: number;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export async function startImportJob(fileName: string, fileSize: number): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('import_jobs')
+    .insert({ file_name: fileName, file_size: fileSize, status: 'in_progress' })
+    .select('id')
+    .single();
+  if (error) return null; // job tracking is best-effort; import continues without it
+  return data.id;
+}
+
+export async function completeImportJob(
+  jobId: string | null,
+  status: 'completed' | 'failed' | 'interrupted',
+  results: ModuleImportResult[],
+): Promise<void> {
+  if (!jobId) return;
+  const totals = results.reduce(
+    (acc, r) => ({
+      imported: acc.imported + r.imported,
+      updated: acc.updated + r.updated,
+      skipped: acc.skipped + r.skipped,
+      errors: acc.errors + r.errors.length,
+    }),
+    { imported: 0, updated: 0, skipped: 0, errors: 0 },
+  );
+  await supabase
+    .from('import_jobs')
+    .update({
+      status,
+      imported_count: totals.imported,
+      updated_count: totals.updated,
+      skipped_count: totals.skipped,
+      error_count: totals.errors,
+      modules: results.map((r) => ({ module: r.module, imported: r.imported, updated: r.updated, skipped: r.skipped, errors: r.errors.slice(0, 20) })),
+      errors: results.flatMap((r) => r.errors).slice(0, 100),
+      completed_at: new Date().toISOString(),
+    })
+    .eq('id', jobId);
+}
+
+export async function fetchImportHistory(limit = 20): Promise<ImportJobRecord[]> {
+  const { data, error } = await supabase
+    .from('import_jobs')
+    .select('id, file_name, status, imported_count, updated_count, skipped_count, error_count, started_at, completed_at')
+    .order('started_at', { ascending: false })
+    .limit(limit);
+  if (error) return [];
+  return (data ?? []) as ImportJobRecord[];
+}
 
 export async function logImportHistory(
   fileName: string,
@@ -209,10 +463,11 @@ export function buildInvalidRowsExport(previews: Partial<Record<ModuleKey, Modul
     const p = previews[mk];
     if (!p) continue;
     for (const row of p.rows) {
-      if (row.issues.length === 0) continue;
-      const flat: Record<string, string> = { module: mk, row_number: String(row.rowNumber) };
-      for (const [k, v] of Object.entries(row.values)) flat[k] = v === null || v === undefined ? '' : String(v);
-      flat.issues = row.issues.map((i) => `${i.column}: ${i.message}`).join(' | ');
+      if (row.issues.length === 0 && row.warnings.length === 0) continue;
+      const flat: Record<string, string> = { module: mk, excel_row: String(row.rowNumber) };
+      for (const [k, v] of Object.entries(row.rawValues)) flat[k] = v === null || v === undefined ? '' : String(v);
+      if (row.issues.length > 0) flat.errors = row.issues.map((i) => `${i.column}: ${i.message}`).join(' | ');
+      if (row.warnings.length > 0) flat.warnings = row.warnings.map((i) => `${i.column}: ${i.message}`).join(' | ');
       out.push(flat);
     }
   }

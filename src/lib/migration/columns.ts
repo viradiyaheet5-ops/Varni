@@ -1,6 +1,6 @@
 // Column definitions for each importable module, mapped to real Supabase columns.
 
-export type ModuleKey = 'customers' | 'policies' | 'vehicles' | 'renewals' | 'followups' | 'commissions';
+export type ModuleKey = 'customers' | 'policies' | 'vehicles' | 'renewals' | 'followups' | 'commissions' | 'renewal_format';
 
 export interface ColumnDef {
   dbColumn: string;
@@ -59,6 +59,7 @@ const POLICY_COLUMNS: ColumnDef[] = [
   { dbColumn: 'expiry_date', label: 'Expiry Date', type: 'date', aliases: ['expiry date', 'maturity date', 'policy expiry', 'end date', 'to date'] },
   { dbColumn: 'status', label: 'Status', type: 'enum', enumValues: ['active', 'expired', 'pending', 'lapsed', 'cancelled'], aliases: ['status', 'policy status'] },
   { dbColumn: 'renewal_due', label: 'Renewal Due Date', type: 'date', aliases: ['renewal due', 'renewal date', 'next renewal', 'renewal due date', 'due date'] },
+  { dbColumn: 'hastak', label: 'HASTAK (Referring Agent/Friend)', type: 'text', aliases: ['hastak', 'hastal', 'hast hak', 'referral agent', 'referring agent', 'agent friend'] },
   { dbColumn: 'notes', label: 'Notes', type: 'text', aliases: ['notes', 'remarks', 'comments'] },
 ];
 
@@ -110,7 +111,33 @@ const COMMISSION_COLUMNS: ColumnDef[] = [
   { dbColumn: 'notes', label: 'Notes', type: 'text', aliases: ['notes', 'remarks'] },
 ];
 
+const RENEWAL_FORMAT_COLUMNS: ColumnDef[] = [
+  // customer side
+  { dbColumn: 'first_name', label: 'Customer Name', type: 'text', required: true, aliases: ['name', 'customer name', 'client name', 'party name', 'insured name'] },
+  { dbColumn: 'phone', label: 'Mobile', type: 'phone', aliases: ['mobile', 'mobile no', 'mobile no.', 'phone', 'contact', 'mobile number'] },
+  // policy side
+  { dbColumn: 'policy_number', label: 'Policy Number', type: 'text', required: true, aliases: ['policy number', 'policy no', 'policy no.', 'policy #'] },
+  { dbColumn: 'insurer', label: 'Insurance Company', type: 'text', required: true, aliases: ['company name', 'insurance company', 'insurer', 'company', 'carrier', 'insurance co'] },
+  { dbColumn: 'policy_category', label: 'Policy Category', type: 'text', aliases: ['policy detail', 'policy details', 'policy category', 'category', 'product', 'plan'] },
+  { dbColumn: 'sum_insured', label: 'Sum Insured', type: 'number', aliases: ['sum insured', 'sum assured', 'coverage', 'coverage amount', 'idv'] },
+  { dbColumn: 'premium', label: 'Premium', type: 'number', aliases: ['with gst premium', 'premium', 'premium amount', 'premium with gst', 'total premium'] },
+  { dbColumn: 'renewal_date', label: 'Renewal Date', type: 'date', aliases: ['renewal date', 'renewal due', 'due date', 'expiry date', 'next renewal'] },
+  { dbColumn: 'renewal_month', label: 'Renewal Month', type: 'text', aliases: ['month', 'renewal month', 'renewal mth'] },
+  // HASTAK: the referring agent/friend (HASTAL is the legacy misspelling)
+  { dbColumn: 'hastak', label: 'HASTAK (Referring Agent/Friend)', type: 'text', aliases: ['hastak', 'hastal', 'hast hak', 'referral agent', 'referring agent', 'agent friend'] },
+  { dbColumn: 'vehicle_details', label: 'Vehicle Details', type: 'text', aliases: ['vehical', 'vehicle', 'vehicle details', 'vehical no', 'vehicle no', 'car/bike'] },
+  { dbColumn: 'reference', label: 'Reference/Notes', type: 'text', aliases: ['reference', 'remarks', 'notes', 'comment'] },
+];
+
 export const MODULES: Record<ModuleKey, ModuleDef> = {
+  renewal_format: {
+    key: 'renewal_format',
+    table: '_dual', // special: one sheet row creates a customer AND a policy
+    label: 'Renewal Register (Customer + Policy)',
+    columns: RENEWAL_FORMAT_COLUMNS,
+    sheetKeywords: ['renewal', 'register', 'policy renewal'],
+  },
+  customers: {
   customers: {
     key: 'customers',
     table: 'customers',
@@ -160,7 +187,7 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
   },
 };
 
-export const MODULE_ORDER: ModuleKey[] = ['customers', 'policies', 'vehicles', 'renewals', 'followups', 'commissions'];
+export const MODULE_ORDER: ModuleKey[] = ['renewal_format', 'customers', 'policies', 'vehicles', 'renewals', 'followups', 'commissions'];
 
 // Relationship-linking helper columns that the engine recognizes in any sheet
 export const LINK_COLUMN_ALIASES: Record<string, ColumnDef> = {
