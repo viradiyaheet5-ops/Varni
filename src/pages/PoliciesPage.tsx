@@ -3,7 +3,7 @@ import { Archive, Download, FileText, RefreshCw, Search, Shield, SlidersHorizont
 import { supabase } from '@/lib/supabase';
 import { formatINR, formatDate } from '@/lib/utils';
 import { exportRows } from '@/lib/exportRows';
-import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeletePolicies, deleteAllPolicies, useIsManager, type BulkResult, type SavedFilter, type SortKey } from '@/lib/bulk';
+import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeletePolicies, hardDeletePoliciesBatched, deleteAllPolicies, useIsManager, type BulkResult, type SavedFilter, type SortKey } from '@/lib/bulk';
 import BulkActionBar, { Pagination, RowCheckbox, SaveFilterButton, SavedFilterChips, SelectAllCheckbox } from '@/components/BulkActionBar';
 import DeleteAllDialog from '@/components/DeleteAllDialog';
 import { logAudit } from '@/lib/ai';
@@ -271,7 +271,11 @@ export default function PoliciesPage() {
 
   const handleDeleteAll = async () => {
     setDeleteAllBusy(true);
-    const result = await deleteAllPolicies();
+    // filtered scope: delete exactly the matching ids in safe batches;
+    // unfiltered scope: server-side manager-gated all-records delete
+    const result = hasActiveFilters
+      ? await hardDeletePoliciesBatched(sorted.map((r) => r.id))
+      : await deleteAllPolicies();
     setDeleteAllBusy(false);
     if (result.ok) {
       setShowDeleteAll(false);

@@ -205,6 +205,34 @@ export async function deleteAllCustomers(): Promise<BulkResult> {
   return { ok: true, affected, message: `${affected} customer${affected !== 1 ? 's' : ''} permanently deleted` };
 }
 
+// Deletes in safe ID batches so huge selections never hit query limits.
+// Stops at the first failure and reports how many were already removed.
+const DELETE_BATCH = 500;
+
+export async function hardDeleteCustomersBatched(ids: string[]): Promise<BulkResult> {
+  let total = 0;
+  for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+    const res = await hardDeleteCustomers(ids.slice(i, i + DELETE_BATCH));
+    if (!res.ok) {
+      return { ok: false, affected: total, message: `${res.message} ${total} customer${total !== 1 ? 's were' : ' was'} deleted before the failure — the rest are untouched.` };
+    }
+    total += res.affected;
+  }
+  return { ok: true, affected: total, message: `${total} customer${total !== 1 ? 's' : ''} permanently deleted` };
+}
+
+export async function hardDeletePoliciesBatched(ids: string[]): Promise<BulkResult> {
+  let total = 0;
+  for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+    const res = await hardDeletePolicies(ids.slice(i, i + DELETE_BATCH));
+    if (!res.ok) {
+      return { ok: false, affected: total, message: `${res.message} ${total} polic${total !== 1 ? 'ies were' : 'y was'} deleted before the failure — the rest are untouched.` };
+    }
+    total += res.affected;
+  }
+  return { ok: true, affected: total, message: `${total} polic${total !== 1 ? 'ies' : 'y'} permanently deleted` };
+}
+
 // ---------- shared query helpers ----------
 
 // Numeric range from "min,max" strings; returns null when both blank.

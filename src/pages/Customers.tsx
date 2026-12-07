@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { getAvatarColor, formatDate } from '@/lib/utils';
 import type { Customer, CustomerInput, CustomerStatus, CustomerType } from '@/types';
 import { exportRows } from '@/lib/exportRows';
-import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeleteCustomers, deleteAllCustomers, useIsManager, type SavedFilter } from '@/lib/bulk';
+import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeleteCustomers, hardDeleteCustomersBatched, deleteAllCustomers, useIsManager, type SavedFilter } from '@/lib/bulk';
 import BulkActionBar, { Pagination, RowCheckbox, SaveFilterButton, SavedFilterChips, SelectAllCheckbox } from '@/components/BulkActionBar';
 import DeleteAllDialog from '@/components/DeleteAllDialog';
 import { logAudit } from '@/lib/ai';
@@ -197,7 +197,11 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
 
   const handleDeleteAll = async () => {
     setDeleteAllBusy(true);
-    const result = await deleteAllCustomers();
+    // filtered scope: delete exactly the matching ids in safe batches;
+    // unfiltered scope: server-side manager-gated all-records delete
+    const result = hasActiveFilters
+      ? await hardDeleteCustomersBatched(filtered.map((c) => c.id))
+      : await deleteAllCustomers();
     setDeleteAllBusy(false);
     if (result.ok) {
       setShowDeleteAll(false);
