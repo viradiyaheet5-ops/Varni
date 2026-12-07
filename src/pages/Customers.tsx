@@ -9,7 +9,6 @@ import BulkActionBar, { Pagination, RowCheckbox, SaveFilterButton, SavedFilterCh
 import DeleteAllDialog from '@/components/DeleteAllDialog';
 import { logAudit } from '@/lib/ai';
 import type { BulkResult } from '@/lib/bulk';
-import type { BulkResult } from '@/lib/bulk';
 import CustomerForm from '@/components/CustomerForm';
 import CustomerDetail from '@/pages/CustomerDetail';
 
