@@ -20,9 +20,9 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-[#f7f9f6] flex">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex flex-col w-64 bg-[#174d2a] fixed inset-y-0 left-0 z-30">
+      <aside className="hidden lg:flex flex-col w-64 bg-[#062d22] fixed inset-y-0 left-0 z-30 shadow-[8px_0_24px_rgba(6,45,34,0.08)]">
         <SidebarContent activeKey={activeKey} onNavigate={handleNavigate} userEmail={user?.email} onSignOut={signOut} />
       </aside>
 
@@ -30,7 +30,7 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
       {drawerOpen && (
         <>
           <div className="lg:hidden fixed inset-0 bg-black/50 z-40 animate-fade-in" onClick={() => setDrawerOpen(false)} />
-          <aside className="lg:hidden fixed inset-y-0 left-0 w-72 bg-[#174d2a] z-50 flex flex-col animate-drawer">
+          <aside className="lg:hidden fixed inset-y-0 left-0 w-72 bg-[#062d22] z-50 flex flex-col animate-drawer shadow-2xl">
             <button
               onClick={() => setDrawerOpen(false)}
               className="absolute right-3 top-3 text-slate-400 hover:text-white"
@@ -62,7 +62,7 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
               <Bell className="w-5 h-5" />
               <span className="absolute -top-1 -right-1 w-4 h-4 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center animate-notification-pulse">3</span>
             </button>
-            <div className="w-8 h-8 rounded-full bg-[#174d2a] text-lime-300 flex items-center justify-center text-sm font-semibold">
+            <div className="w-8 h-8 rounded-full bg-[#145d49] text-lime-200 flex items-center justify-center text-sm font-semibold">
               {user?.email?.charAt(0).toUpperCase() ?? 'A'}
             </div>
           </div>
@@ -130,7 +130,7 @@ function SidebarContent({
             className="w-full h-auto max-h-24 object-contain"
           />
         </div>
-        <p className="text-lime-300/80 text-[11px] font-semibold tracking-wide text-center mt-2">Insurance Agent CRM</p>
+        <p className="text-lime-300/80 text-[11px] font-semibold tracking-wide text-center mt-2">Insurance workspace</p>
       </div>
 
       {/* Nav items */}
@@ -166,7 +166,7 @@ function SidebarContent({
       {/* User footer */}
       <div className="border-t border-white/10 p-4">
         <div className="flex items-center gap-3 mb-3">
-          <div className="w-9 h-9 rounded-full bg-lime-400 text-[#174d2a] flex items-center justify-center text-sm font-semibold flex-shrink-0">
+          <div className="w-9 h-9 rounded-full bg-[#d8b35d] text-[#062d22] flex items-center justify-center text-sm font-semibold flex-shrink-0">
             {userEmail?.charAt(0).toUpperCase() ?? 'A'}
           </div>
           <div className="min-w-0 flex-1">

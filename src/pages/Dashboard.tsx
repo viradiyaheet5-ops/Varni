@@ -11,11 +11,12 @@ import {
   CheckCircle2,
   TrendingUp,
   UserPlus,
+  IndianRupee,
   Calendar,
   MessageCircle,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { formatDate, getAvatarColor } from '@/lib/utils';
+import { formatDate, formatINR, getAvatarColor } from '@/lib/utils';
 import type { Customer, Policy, Activity, ActivityType } from '@/types';
 import type { NavKey } from '@/lib/navigation';
 import CustomerForm from '@/components/CustomerForm';
@@ -42,6 +43,7 @@ interface DashboardStats {
   overdueRenewals: number;
   followupsToday: number;
   totalVehicles: number;
+  totalPremium: number;
 }
 
 interface PolicyWithCustomer extends Policy {
@@ -50,6 +52,11 @@ interface PolicyWithCustomer extends Policy {
 
 interface ActivityWithCustomer extends Activity {
   customers: { first_name: string; last_name: string } | null;
+}
+
+interface PortfolioRow {
+  policy_type: string;
+  premium: number | null;
 }
 
 type QuickAction = 'addCustomer' | 'addPolicy' | 'addVehicle' | 'scheduleFollowup' | null;
@@ -81,7 +88,9 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
     overdueRenewals: 0,
     followupsToday: 0,
     totalVehicles: 0,
+    totalPremium: 0,
   });
+  const [portfolio, setPortfolio] = useState<Record<string, { count: number; premium: number }>>({});
   const [recentCustomers, setRecentCustomers] = useState<Customer[]>([]);
   const [upcomingRenewals, setUpcomingRenewals] = useState<PolicyWithCustomer[]>([]);
   const [followupsToday, setFollowupsToday] = useState<ActivityWithCustomer[]>([]);
@@ -108,6 +117,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       overduePoliciesRes,
       followupsRes,
       vehiclesRes,
+      activePortfolioRes,
     ] = await Promise.all([
       supabase.from('customers').select('*').order('created_at', { ascending: false }).limit(5),
       supabase.from('customers').select('id', { count: 'exact', head: true }),
@@ -116,15 +126,26 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       supabase.from('policies').select('id', { count: 'exact', head: true }).eq('status', 'active').lt('expiry_date', today),
       supabase.from('activities').select('id', { count: 'exact', head: true }).not('next_follow_up', 'is', null).lte('next_follow_up', today),
       supabase.from('vehicles').select('id', { count: 'exact', head: true }),
+      supabase.from('policies').select('policy_type, premium').eq('status', 'active').limit(5000),
     ]);
 
     if (recentCustomersRes.error || totalCustomersRes.error || activePoliciesRes.error || expiringPoliciesRes.error ||
-        overduePoliciesRes.error || followupsRes.error || vehiclesRes.error) {
+        overduePoliciesRes.error || followupsRes.error || vehiclesRes.error || activePortfolioRes.error) {
       setError('Could not load dashboard data. Please try again.');
       setLoading(false);
       return;
     }
 
+    const portfolioRows = (activePortfolioRes.data ?? []) as PortfolioRow[];
+    const nextPortfolio = portfolioRows.reduce<Record<string, { count: number; premium: number }>>((result, row) => {
+      const current = result[row.policy_type] ?? { count: 0, premium: 0 };
+      result[row.policy_type] = {
+        count: current.count + 1,
+        premium: current.premium + (row.premium ?? 0),
+      };
+      return result;
+    }, {});
+    setPortfolio(nextPortfolio);
     setStats({
       totalCustomers: totalCustomersRes.count ?? 0,
       activePolicies: activePoliciesRes.count ?? 0,
@@ -132,6 +153,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       overdueRenewals: overduePoliciesRes.count ?? 0,
       followupsToday: followupsRes.count ?? 0,
       totalVehicles: vehiclesRes.count ?? 0,
+      totalPremium: portfolioRows.reduce((total, row) => total + (row.premium ?? 0), 0),
     });
     setRecentCustomers(recentCustomersRes.data ?? []);
 
@@ -202,10 +224,10 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
   };
 
   const statCards = [
-    { label: 'Total Customers', value: stats.totalCustomers, icon: Users, color: 'teal', key: 'customers' as NavKey },
-    { label: 'Active Policies', value: stats.activePolicies, icon: Shield, color: 'blue', key: 'policies' as NavKey },
-    { label: 'Renewals Due (30 days)', value: stats.expiringSoon, icon: Clock, color: 'amber', key: 'renewals' as NavKey },
-    { label: 'Follow-ups Due', value: stats.followupsToday, icon: PhoneCall, color: 'orange', key: 'followups' as NavKey },
+    { label: 'Total customers', value: stats.totalCustomers, icon: Users, color: 'teal', key: 'customers' as NavKey },
+    { label: 'Active policies', value: stats.activePolicies, icon: Shield, color: 'blue', key: 'policies' as NavKey },
+    { label: 'Premium portfolio', display: formatINR(stats.totalPremium), icon: IndianRupee, color: 'emerald', key: 'policies' as NavKey },
+    { label: 'Renewals due', value: stats.expiringSoon, icon: Clock, color: 'amber', key: 'renewals' as NavKey },
   ];
 
   const colorClasses: Record<string, string> = {
@@ -218,19 +240,27 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
   };
 
   const quickActions = [
-    { label: 'Add Customer', icon: UserPlus, onClick: () => setQuickAction('addCustomer') },
-    { label: 'Add Policy', icon: Shield, onClick: () => setPickerAction('addPolicy') },
-    { label: 'Add Vehicle', icon: Car, onClick: () => setPickerAction('addVehicle') },
-    { label: 'Schedule Follow-up', icon: Calendar, onClick: () => setPickerAction('scheduleFollowup') },
+    { label: 'Add customer', icon: UserPlus, onClick: () => setQuickAction('addCustomer') },
+    { label: 'Add policy', icon: Shield, onClick: () => setPickerAction('addPolicy') },
+    { label: 'Add vehicle', icon: Car, onClick: () => setPickerAction('addVehicle') },
+    { label: 'Schedule follow-up', icon: Calendar, onClick: () => setPickerAction('scheduleFollowup') },
   ];
+
+  const portfolioCategories = [
+    { key: 'life', label: 'Life', color: 'bg-[#76aa91]' },
+    { key: 'health', label: 'Health', color: 'bg-[#5f9b7d]' },
+    { key: 'motor', label: 'Motor', color: 'bg-[#d2aa58]' },
+    { key: 'general', label: 'General', color: 'bg-[#91bbaa]' },
+  ];
+  const maxPortfolioCount = Math.max(1, ...portfolioCategories.map((category) => portfolio[category.key]?.count ?? 0));
 
   return (
     <div className="space-y-5 max-w-[1440px] mx-auto">
       {/* Dashboard heading */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-slate-500">Good morning, {user?.email?.split('@')[0] ?? 'Agent'}</p>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 mt-1">Business overview</h2>
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#20332c] mt-1">Business overview</h2>
           <p className="text-sm text-slate-500 mt-1">
             {loading
               ? 'Loading your latest activity...'
@@ -239,9 +269,9 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
         </div>
         <button
           onClick={() => setQuickAction('addCustomer')}
-          className="inline-flex items-center justify-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm px-4 py-2.5 rounded-lg shadow-sm transition-colors"
+          className="inline-flex items-center justify-center gap-2 bg-[#145d49] hover:bg-[#0f4d3c] text-white font-semibold text-sm px-4 py-3 rounded-xl shadow-sm transition-all active:scale-[0.98]"
         >
-          <Plus className="w-4 h-4" /> Add new customer
+          <Plus className="w-4 h-4" /> Add customer
         </button>
       </div>
 
@@ -263,15 +293,16 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
             <button
               key={stat.label}
               onClick={() => onNavigate(stat.key)}
-              className="bg-white rounded-xl p-4 lg:p-5 border border-slate-200 hover:border-teal-200 transition-all text-left group motion-card"
+              className="bg-white rounded-2xl p-4 lg:p-5 border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)] hover:border-[#b9d9c9] transition-all text-left group motion-card"
             >
-              <div className="flex items-start justify-between mb-3">
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${colorClasses[stat.color]}`}>
-                  <Icon className="w-5 h-5" />
+              <div className="flex items-start justify-between mb-4">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${colorClasses[stat.color]}`}>
+                  <Icon className="w-4 h-4" />
                 </div>
+                <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-teal-600 transition-colors" />
               </div>
-              <p className="text-xl sm:text-2xl font-bold text-slate-900">
-                {loading ? '...' : <AnimatedNumber value={stat.value} />}
+              <p className="text-xl sm:text-2xl font-bold text-[#20332c] tracking-tight">
+                {loading ? '...' : ('display' in stat ? stat.display : <AnimatedNumber value={stat.value} />)}
               </p>
               <p className="text-xs text-slate-500 mt-1">{stat.label}</p>
             </button>
@@ -280,7 +311,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       </div>
 
       {/* Quick actions */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4">
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.04)] p-4">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-bold text-slate-900 text-sm">Quick actions</h3>
           <span className="text-xs text-slate-400">Common tasks</span>
@@ -302,6 +333,60 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
             );
           })}
         </div>
+      </div>
+
+      {/* Live portfolio snapshot */}
+      <div className="grid lg:grid-cols-[minmax(0,1.45fr)_minmax(260px,0.75fr)] gap-4 sm:gap-5">
+        <section className="bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)] p-5 sm:p-6">
+          <div className="flex items-start justify-between gap-4 mb-6">
+            <div>
+              <h3 className="font-bold text-[#20332c]">Portfolio performance</h3>
+              <p className="text-xs text-slate-500 mt-1">Live active policy mix by insurance category</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xl font-bold text-[#145d49]">{loading ? '...' : formatINR(stats.totalPremium)}</p>
+              <p className="text-[11px] text-slate-400">active premium total</p>
+            </div>
+          </div>
+          <div className="h-48 flex items-end justify-around gap-3 border-b border-slate-100 px-2 sm:px-6">
+            {portfolioCategories.map((category) => {
+              const item = portfolio[category.key] ?? { count: 0, premium: 0 };
+              const height = item.count === 0 ? 3 : Math.max(12, Math.round((item.count / maxPortfolioCount) * 100));
+              return (
+                <div key={category.key} className="h-full flex-1 flex flex-col items-center justify-end gap-2 max-w-24">
+                  <span className="text-xs font-semibold text-slate-500">{loading ? '—' : item.count}</span>
+                  <div className={`w-full max-w-12 rounded-t-lg ${category.color} transition-all duration-700`} style={{ height: `${height}%` }} />
+                  <span className="text-[11px] text-slate-500 pb-2">{category.label}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 mt-4">
+            {portfolioCategories.map((category) => (
+              <div key={category.key} className="flex items-center gap-1.5 text-xs text-slate-500">
+                <span className={`w-2 h-2 rounded-full ${category.color}`} />
+                {category.label}: {loading ? '—' : formatINR(portfolio[category.key]?.premium ?? 0)}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="bg-[#145d49] rounded-2xl p-5 sm:p-6 text-white shadow-[0_8px_24px_rgba(20,93,73,0.18)]">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-100/80">Needs attention</p>
+              <h3 className="font-bold text-lg mt-1">Renewal outlook</h3>
+            </div>
+            <RefreshCw className="w-5 h-5 text-emerald-200" />
+          </div>
+          <div className="grid grid-cols-2 gap-3 mt-7">
+            <div className="rounded-xl bg-white/10 p-3"><p className="text-2xl font-bold">{loading ? '—' : stats.expiringSoon}</p><p className="text-xs text-emerald-100/80 mt-1">Due in 30 days</p></div>
+            <div className="rounded-xl bg-white/10 p-3"><p className="text-2xl font-bold">{loading ? '—' : stats.overdueRenewals}</p><p className="text-xs text-emerald-100/80 mt-1">Overdue</p></div>
+            <div className="rounded-xl bg-white/10 p-3"><p className="text-2xl font-bold">{loading ? '—' : stats.followupsToday}</p><p className="text-xs text-emerald-100/80 mt-1">Follow-ups</p></div>
+            <div className="rounded-xl bg-white/10 p-3"><p className="text-2xl font-bold">{loading ? '—' : stats.totalVehicles}</p><p className="text-xs text-emerald-100/80 mt-1">Vehicles</p></div>
+          </div>
+          <button onClick={() => onNavigate('renewals')} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-white hover:text-emerald-100">Open renewals <ArrowRight className="w-4 h-4" /></button>
+        </section>
       </div>
 
       {/* Security Advisor */}
