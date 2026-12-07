@@ -288,7 +288,7 @@ function TypePolicyForm({ policyType, initial, onClose, onSaved }: {
           <FormField label="Start Date">
             <input type="date" value={data.start_date} onChange={(e) => update('start_date', e.target.value)} className={inputClass} />
           </FormField>
-          <FormField label="Expiry Date">
+          <FormField label="Renewal Due Date">
             <input type="date" value={data.expiry_date} onChange={(e) => update('expiry_date', e.target.value)} className={inputClass} />
           </FormField>
         </div>

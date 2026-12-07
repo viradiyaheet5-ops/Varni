@@ -28,6 +28,8 @@ export interface Customer {
   notes: string | null;
   tags: string[];
   whatsapp_opt_out: boolean;
+  deleted_at: string | null;
+  archived: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -148,6 +150,8 @@ export interface Policy {
   notes: string | null;
   details: PolicyDetails | null;
   vehicle_id: string | null;
+  deleted_at: string | null;
+  archived: boolean;
   created_at: string;
   updated_at: string;
 }

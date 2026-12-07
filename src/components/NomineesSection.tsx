@@ -213,13 +213,13 @@ export function ConfirmDelete({ name, onCancel, onConfirm }: { name: string; onC
         <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto mb-4">
           <Trash2 className="w-6 h-6 text-rose-600" />
         </div>
-        <h3 className="text-lg font-bold text-slate-900 text-center">Delete?</h3>
+        <h3 className="text-lg font-bold text-slate-900 text-center">Are you sure?</h3>
         <p className="text-slate-500 text-sm text-center mt-2">
-          Are you sure you want to delete "{name}"? This cannot be undone.
+          You are about to: {name}.
         </p>
         <div className="flex gap-3 mt-6">
           <button onClick={onCancel} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50">Cancel</button>
-          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700">Delete</button>
+          <button onClick={onConfirm} className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700">Continue</button>
         </div>
       </div>
     </div>

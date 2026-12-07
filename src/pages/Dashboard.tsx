@@ -204,7 +204,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
   const statCards = [
     { label: 'Total Customers', value: stats.totalCustomers, icon: Users, color: 'teal', key: 'customers' as NavKey },
     { label: 'Active Policies', value: stats.activePolicies, icon: Shield, color: 'blue', key: 'policies' as NavKey },
-    { label: 'Expiring (30 days)', value: stats.expiringSoon, icon: Clock, color: 'amber', key: 'renewals' as NavKey },
+    { label: 'Renewals Due (30 days)', value: stats.expiringSoon, icon: Clock, color: 'amber', key: 'renewals' as NavKey },
     { label: 'Follow-ups Due', value: stats.followupsToday, icon: PhoneCall, color: 'orange', key: 'followups' as NavKey },
   ];
 

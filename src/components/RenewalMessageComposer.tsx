@@ -173,7 +173,7 @@ export default function RenewalMessageComposer({
           {vehicle && <SummaryItem label="Vehicle" value={[vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'Not recorded'} />}
           {vehicle && <SummaryItem label="Registration" value={vehicle.registration_number} />}
           {vehicle && <SummaryItem label="Document" value={subject.kind === 'vehicle' ? subject.doc.label : ''} />}
-          <SummaryItem label="Expiry date" value={formatDate(subject.expiryDate)} />
+          <SummaryItem label="Renewal due date" value={formatDate(subject.expiryDate)} />
           <SummaryItem label="Agent" value={agentName} />
         </dl>
 

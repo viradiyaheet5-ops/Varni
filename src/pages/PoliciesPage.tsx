@@ -162,7 +162,7 @@ export default function PoliciesPage() {
                     <span className="flex items-center gap-1">Premium {sortBy === 'premium' && (sortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}</span>
                   </th>
                   <th className="px-4 py-3 font-semibold cursor-pointer select-none" onClick={() => toggleSort('expiry')}>
-                    <span className="flex items-center gap-1">Expiry {sortBy === 'expiry' && (sortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}</span>
+                    <span className="flex items-center gap-1">Renewal Due {sortBy === 'expiry' && (sortAsc ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}</span>
                   </th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                 </tr>

@@ -211,7 +211,7 @@ export default function Renewals() {
                       {row.policy_type} · {row.insurer} · {row.policy_number}
                     </p>
                     <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-600 flex-wrap">
-                      <span>Expiry: <span className="font-semibold text-slate-900">{formatDate(row.expiry_date)}</span></span>
+                      <span>Renewal Due: <span className="font-semibold text-slate-900">{formatDate(row.expiry_date)}</span></span>
                       {row.premium != null && <span>Premium: <span className="font-semibold text-slate-900">{formatINR(row.premium)}</span></span>}
                     </div>
                     {issue && (
