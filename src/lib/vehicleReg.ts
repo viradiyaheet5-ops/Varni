@@ -40,6 +40,9 @@ export function normalizeRegNumber(input: string): RegNormalizeResult {
   }
   const rto = rtoMatch[1].padStart(2, '0');
   rest = rest.slice(rtoMatch[1].length);
+  if (rto === '00') {
+    return { normalized: raw, display: raw, valid: false, error: 'RTO office number cannot be 00 — a letter may have been misread as a digit (e.g. O/0/I/1)' };
+  }
 
   // series: 0-3 letters, then 1-4 digits
   const seriesMatch = rest.match(/^([A-Z]{0,3})(\d{1,4})$/);
@@ -61,7 +64,12 @@ export function normalizeRegNumber(input: string): RegNormalizeResult {
 
 /** Classify a vehicle into two-wheeler / four-wheeler / other motor. */
 export function classifyVehicle(makeModelText: string, vehicleTypeHint?: string | null): Exclude<VehicleClass, 'invalid'> {
-  const text = `${makeModelText} ${vehicleTypeHint ?? ''}`.toLowerCase();
+  const hint = (vehicleTypeHint ?? '').toLowerCase();
+  if (hint.includes('two') || hint.includes('scooter') || hint.includes('motorcycle') || hint.includes('bike')) return 'two_wheeler';
+  if (hint.includes('four') || hint.includes('car') || hint.includes('private')) return 'four_wheeler';
+  if (hint.includes('commercial') || hint.includes('goods') || hint.includes('public') || hint.includes('bus') || hint.includes('truck')) return 'other_motor';
+
+  const text = makeModelText.toLowerCase();
 
   const fourWheelerWords = ['car', 'suv', 'sedan', 'hatchback', 'muv', 'jeep', 'van', 'maruti', 'swift', 'baleno', 'wagon', 'alto', 'dzire', 'creta', 'venue', 'santro', 'i10', 'i20', 'aura', 'verna', 'city', 'amaze', 'civic', 'camry', 'innova', 'fortuner', 'scorpio', 'bolero', 'xuv', 'thar', 'nexon', 'punch', 'harrier', 'safari', 'altroz', 'tiago', 'polo', 'vento', 'slavia', 'kushaq', 'ekon', 'eeco', 'omni', 'ertiga', 'xl6', 'carens', 'sonet', 'seltos', ' Hector', ' duster ', 'kilorenan', 'kwid', 'triber', 'kiger', 'trooper', 'sumo', 'sierra', 'harrier'];
 

@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { parseCsvText, detectDelimiter } from '../src/lib/migration/csv.ts';
 import { guessMapping, mapRows, markWarnings, customerKey, policyKey } from '../src/lib/migration/engine.ts';
+import { normalizeRegNumber, classifyVehicle, toVehicleType } from '../src/lib/vehicleReg.ts';
 
 let pass = 0;
 let fail = 0;
@@ -170,6 +171,51 @@ const seen = new Set();
 let dupCount = 0;
 for (const r of dupRows) { const k = customerKey(r); if (k && seen.has(k)) dupCount++; else if (k) seen.add(k); }
 check('in-file duplicate detected', dupCount === 1, `got ${dupCount}`);
+
+// --- 5. vehicle registration normalization ---
+console.log('--- Vehicle registration normalization ---');
+
+const gj = normalizeRegNumber('GJ01AB1234');
+check('GJ01AB1234 valid', gj.valid, JSON.stringify(gj));
+check('GJ01AB1234 display', gj.display === 'GJ 01 AB 1234', gj.display);
+
+const mhLower = normalizeRegNumber('mh 1 ab 1234');
+check('lowercase + single-digit RTO pads to MH01', mhLower.valid && mhLower.normalized === 'MH01AB1234', mhLower.normalized);
+
+const dashed = normalizeRegNumber('DL-8-C-4521');
+check('dashed DL8C4521 pads RTO to 08', dashed.valid && dashed.normalized === 'DL08C4521', dashed.normalized);
+
+const oZero = normalizeRegNumber('MH01ABl234'.replace('l', '1'));
+check('numeric form kept as-is', oZero.normalized === 'MH01AB1234', oZero.normalized);
+
+const ocrO = normalizeRegNumber('MH0IAB1234'); // letter I in place of 1
+check('letter I in digit position rejected', !ocrO.valid, JSON.stringify(ocrO));
+
+const twoDigit = normalizeRegNumber('MH 12 AB 1234');
+check('spaced MH12AB1234 valid', twoDigit.valid && twoDigit.normalized === 'MH12AB1234', twoDigit.normalized);
+
+const series1 = normalizeRegNumber('UP32A1234');
+check('single-letter series valid', series1.valid, JSON.stringify(series1));
+
+const noSeries = normalizeRegNumber('MH011234');
+check('no-letter series valid (legacy)', noSeries.valid, JSON.stringify(noSeries));
+
+check('blank rejected', !normalizeRegNumber('').valid);
+check('too short rejected', !normalizeRegNumber('MH1').valid);
+check('missing state code rejected', !normalizeRegNumber('1234567').valid);
+check('five digits rejected', !normalizeRegNumber('MH01AB12345').valid);
+
+// classification
+check('Activa -> two_wheeler', classifyVehicle('Honda Activa 6G') === 'two_wheeler');
+check('Pulsar -> two_wheeler', classifyVehicle('Bajaj Pulsar NS200') === 'two_wheeler');
+check('Royal Enfield -> two_wheeler', classifyVehicle('Royal Enfield Classic 350') === 'two_wheeler');
+check('Swift -> four_wheeler', classifyVehicle('Maruti Swift VXi') === 'four_wheeler');
+check('Creta -> four_wheeler', classifyVehicle('Hyundai Creta SX') === 'four_wheeler');
+check('Scorpio -> four_wheeler', classifyVehicle('Mahindra Scorpio N') === 'four_wheeler');
+check('Truck -> other_motor', classifyVehicle('Tata Truck 407') === 'other_motor');
+check('unknown model -> other_motor', classifyVehicle('Unknown Model X') === 'other_motor');
+check('explicit hint overrides', classifyVehicle('Swift', 'two wheeler') === 'two_wheeler');
+check('toVehicleType mapping', toVehicleType('four_wheeler') === 'car' && toVehicleType('two_wheeler') === 'bike' && toVehicleType('other_motor') === 'commercial');
 
 console.log(`\n=== ${pass} passed, ${fail} failed ===`);
 if (fail > 0) process.exit(1);

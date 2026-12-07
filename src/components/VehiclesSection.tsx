@@ -7,6 +7,7 @@ import ModalForm, { inputClass, FormField, FormActions, ErrorBanner } from '@/co
 import { ConfirmDelete } from '@/components/NomineesSection';
 import RenewalMessageComposer, { type ComposerCustomer } from '@/components/RenewalMessageComposer';
 import { buildVehicleSubjects, type RenewalSubject } from '@/lib/renewalMessages';
+import { normalizeRegNumber } from '@/lib/vehicleReg';
 import { getAgentName } from '@/lib/communications';
 import { useAuth } from '@/context/AuthContext';
 
@@ -201,6 +202,7 @@ export function VehicleForm({ customerId, initial, onClose, onSaved }: {
     setError(null);
     const payload: VehicleInput = {
       ...data,
+      registration_number: normalizeRegNumber(data.registration_number).normalized || data.registration_number,
       make: data.make || null,
       model: data.model || null,
       variant: data.variant || null,
@@ -223,12 +225,23 @@ export function VehicleForm({ customerId, initial, onClose, onSaved }: {
     else onSaved();
   };
 
+  const reg = data.registration_number
+    ? normalizeRegNumber(data.registration_number)
+    : null;
+
   return (
     <ModalForm title={initial ? 'Edit Vehicle' : 'Add Vehicle'} onClose={onClose} maxWidth="lg:max-w-2xl">
       <form onSubmit={handleSubmit} className="p-5 space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <FormField label="Registration Number" required>
             <input type="text" required value={data.registration_number} onChange={(e) => update('registration_number', e.target.value.toUpperCase())} placeholder="MH 01 AB 1234" className={inputClass} />
+            {reg && data.registration_number.length > 2 && (
+              reg.valid ? (
+                <p className="mt-1 text-xs text-emerald-600 font-medium">Will be saved as {reg.display}</p>
+              ) : (
+                <p className="mt-1 text-xs text-amber-600">{reg.error ?? 'Check the format — e.g. MH 01 AB 1234'}</p>
+              )
+            )}
           </FormField>
           <FormField label="Fuel Type">
             <select value={data.fuel_type ?? ''} onChange={(e) => update('fuel_type', e.target.value as FuelType || null)} className={inputClass}>

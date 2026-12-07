@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import {
   ScanLine, Upload, X, Check, AlertCircle, Loader2, FileText,
   Settings, ShieldCheck, RefreshCw, Pencil, UserPlus, UserCheck,
+  Car, Bike, Truck, PlusCircle,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
@@ -22,6 +23,21 @@ interface Correction {
   suggested: string;
   reason?: string;
 }
+type VehicleClassValue = 'two_wheeler' | 'four_wheeler' | 'other_motor';
+
+type VehicleMatchState = {
+  scanId: string;
+  regNormalized: string;
+  regDisplay: string;
+  regValid: boolean;
+  regError?: string;
+  regInput: string;
+  classification: VehicleClassValue;
+  makeModel: string;
+  existingVehicles: { id: string; registration_number: string; customer_id: string; customers?: { first_name: string; last_name: string; phone: string } | null }[];
+  customerMatches: Customer[];
+};
+
 interface ExtractionShape {
   fields?: Record<string, ExtractedField>;
   corrections?: Correction[];
@@ -91,18 +107,7 @@ export default function DocumentScanner() {
     name: string;
   }>(null);
   // vehicle match result before save (motor documents)
-  const [vehicleMatch, setVehicleMatch] = useState<null | {
-    scanId: string;
-    regNormalized: string;
-    regDisplay: string;
-    regValid: boolean;
-    regError?: string;
-    regInput: string;
-    classification: 'two_wheeler' | 'four_wheeler' | 'other_motor';
-    makeModel: string;
-    existingVehicles: { id: string; registration_number: string; customer_id: string; customers?: { first_name: string; last_name: string; phone: string } | null }[];
-    customerMatches: Customer[];
-  }>(null);
+  const [vehicleMatch, setVehicleMatch] = useState<VehicleMatchState | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -258,6 +263,21 @@ export default function DocumentScanner() {
     const isMotor = catRaw.includes('motor') || catRaw.includes('car') || catRaw.includes('bike') || catRaw.includes('vehicle') || !!vehicleNumberRaw;
     if (isMotor && vehicleNumberRaw) {
       const reg = normalizeRegNumber(vehicleNumberRaw);
+
+      // candidate customers for linking (same search as non-motor path)
+      let customerMatches: Customer[] = [];
+      if (scan.customer_id) {
+        const { data } = await supabase.from('customers').select('*').eq('id', scan.customer_id).maybeSingle();
+        if (data) customerMatches = [data as Customer];
+      } else if (mobile) {
+        const { data } = await supabase.from('customers').select('*').ilike('phone', `%${mobile.slice(-10)}%`).limit(5);
+        customerMatches = (data ?? []) as Customer[];
+      }
+      if (customerMatches.length === 0 && name) {
+        const firstName = name.split(/\s+/)[0];
+        const { data } = await supabase.from('customers').select('*').ilike('first_name', `%${firstName}%`).limit(5);
+        customerMatches = (data ?? []) as Customer[];
+      }
       const makeModel = (fields.vehicle_make_model?.value ?? '').trim();
       const clsRaw = (fields.vehicle_class?.value ?? '').toLowerCase();
       const classification: 'two_wheeler' | 'four_wheeler' | 'other_motor' =
@@ -274,7 +294,7 @@ export default function DocumentScanner() {
           .select('id, registration_number, customer_id, customers(first_name, last_name, phone)')
           .eq('registration_number', reg.normalized)
           .limit(5);
-        existingVehicles = (data ?? []) as typeof existingVehicles;
+        existingVehicles = (data ?? []) as unknown as typeof existingVehicles;
       }
 
       setVehicleMatch({
@@ -287,7 +307,7 @@ export default function DocumentScanner() {
         classification,
         makeModel,
         existingVehicles,
-        customerMatches: [],
+        customerMatches,
       });
       return;
     }
@@ -327,8 +347,8 @@ export default function DocumentScanner() {
   // Save a motor policy: create/reuse the vehicle, link customer, then insert policy
   const saveMotorPolicy = async (
     scan: DocumentScan,
-    vm: NonNullable<typeof vehicleMatch>,
-    choice: { vehicleId?: string; customer: Customer | 'new' },
+    vm: VehicleMatchState,
+    choice: { vehicleId?: string; customer: Customer | { id: string } | 'new' },
   ) => {
     const ext = (scan.extracted ?? {}) as ExtractionShape;
     const fields = normalizeFields(ext);
@@ -723,11 +743,13 @@ export default function DocumentScanner() {
           onClose={() => setVehicleMatch(null)}
           onProceed={(choice) => {
             const scan = scans.find((s) => s.id === vehicleMatch.scanId);
-            if (scan) saveMotorPolicy(scan, vehicleMatch, choice);
-          }}
-          onFallbackToCustomerMatch={() => {
-            const scan = scans.find((s) => s.id === vehicleMatch.scanId);
-            if (scan) { setVehicleMatch(null); findMatches(scan); }
+            if (!scan) return;
+            saveMotorPolicy(scan, {
+              ...vehicleMatch,
+              classification: choice.classification ?? vehicleMatch.classification,
+              makeModel: choice.makeModel ?? vehicleMatch.makeModel,
+              regNormalized: choice.regNormalized || vehicleMatch.regNormalized,
+            }, choice);
           }}
         />
       )}
@@ -797,6 +819,216 @@ function CustomerMatchDialog({ matching, onClose, onSaveToCustomer, onLinkFirst 
         )}
 
         <button onClick={onClose} className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold text-sm">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+type VehicleChoice = {
+  vehicleId?: string;
+  customer: Customer | { id: string } | 'new';
+  classification?: VehicleClassValue;
+  makeModel?: string;
+  regNormalized?: string;
+};
+
+function VehicleMatchDialog({ vm, onClose, onProceed }: {
+  vm: VehicleMatchState;
+  onClose: () => void;
+  onProceed: (choice: VehicleChoice) => void;
+}) {
+  const [regInput, setRegInput] = useState(vm.regInput);
+  const [classification, setClassification] = useState<VehicleClassValue>(vm.classification);
+  const [makeModel, setMakeModel] = useState(vm.makeModel);
+  // step 1: confirm vehicle; step 2: confirm which existing vehicle / customer
+  const [step, setStep] = useState<'vehicle' | 'existing-owner' | 'customer'>('vehicle');
+  const [chosenVehicle, setChosenVehicle] = useState<NonNullable<VehicleMatchState['existingVehicles'][number]> | null>(null);
+
+  const reg = normalizeRegNumber(regInput);
+  const ownerOf = (v: typeof vm.existingVehicles[number]) => {
+    const c = v.customers as unknown;
+    return Array.isArray(c) ? (c[0] ?? null) : (c ?? null);
+  };
+  const existingOwner = chosenVehicle ? ownerOf({ ...chosenVehicle } as typeof vm.existingVehicles[number]) : null;
+
+  const classOptions: { value: VehicleClassValue; label: string; icon: typeof Car }[] = [
+    { value: 'four_wheeler', label: 'Four-Wheeler', icon: Car },
+    { value: 'two_wheeler', label: 'Two-Wheeler', icon: Bike },
+    { value: 'other_motor', label: 'Other Motor', icon: Truck },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-md space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        {step === 'vehicle' && (
+          <>
+            <h3 className="text-sm font-bold text-slate-900">Confirm vehicle details</h3>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-500">Vehicle registration number</label>
+              <input
+                value={regInput}
+                onChange={(e) => setRegInput(e.target.value.toUpperCase())}
+                placeholder="MH 01 AB 1234"
+                className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold tracking-wide outline-none ${reg.valid ? 'border-emerald-300 focus:border-emerald-500' : regInput ? 'border-amber-300 focus:border-amber-500' : 'border-slate-200'}`}
+              />
+              {regInput.trim() && (
+                reg.valid ? (
+                  <p className="text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2">
+                    Recognised: <span className="font-bold">{reg.display}</span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-amber-700 bg-amber-50 rounded-lg p-2 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    {reg.error ?? 'This does not look like a valid Indian registration number — check it before saving.'}
+                  </p>
+                )
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-500">Vehicle class</label>
+              <div className="grid grid-cols-3 gap-2">
+                {classOptions.map(({ value, label, icon: Icon }) => (
+                  <button key={value} onClick={() => setClassification(value)}
+                    className={`flex flex-col items-center gap-1 py-2.5 rounded-xl border text-xs font-semibold transition-colors ${classification === value ? 'border-teal-500 bg-teal-50 text-teal-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                    <Icon className="w-4 h-4" /> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-500">Make & model (from document)</label>
+              <input
+                value={makeModel}
+                onChange={(e) => setMakeModel(e.target.value)}
+                placeholder="e.g. Maruti Swift VXi"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:border-teal-500"
+              />
+              <p className="text-[11px] text-slate-400">
+                Classification is based on the document, not a live RTO lookup — please confirm it is correct.
+              </p>
+            </div>
+
+            {vm.existingVehicles.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-600">
+                  {vm.existingVehicles.length} existing vehicle{vm.existingVehicles.length !== 1 ? 's' : ''} with this registration:
+                </p>
+                {vm.existingVehicles.map((v) => {
+                  const owner = ownerOf(v);
+                  return (
+                    <button key={v.id} onClick={() => { setChosenVehicle(v); setStep('existing-owner'); }}
+                      className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-400 hover:bg-teal-50/50 transition-colors">
+                      <p className="font-semibold text-slate-900 text-sm">{v.registration_number}</p>
+                      <p className="text-xs text-slate-500">
+                        {owner ? `Linked to ${owner.first_name} ${owner.last_name}` : 'Linked customer unknown'}
+                        {owner?.phone ? ` · ${owner.phone}` : ''}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              onClick={() => { setStep('customer'); }}
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 text-white font-semibold text-sm disabled:opacity-50"
+              disabled={!regInput.trim()}
+            >
+              <PlusCircle className="w-4 h-4" />
+              {vm.existingVehicles.length > 0 ? 'None of these — create new vehicle' : 'Continue — choose customer'}
+            </button>
+
+            <button onClick={onClose} className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold text-sm">Cancel</button>
+          </>
+        )}
+
+        {step === 'existing-owner' && chosenVehicle && (
+          <>
+            <h3 className="text-sm font-bold text-slate-900">Confirm ownership before saving</h3>
+            <div className="text-sm text-slate-600 bg-slate-50 rounded-xl p-3 space-y-1">
+              <p>Vehicle <span className="font-semibold">{chosenVehicle.registration_number}</span> is already linked to{' '}
+                <span className="font-semibold">{existingOwner ? `${existingOwner.first_name} ${existingOwner.last_name}` : 'a customer'}</span>.</p>
+              {vm.customerMatches.some((c) => c.id === chosenVehicle.customer_id) ? (
+                <p>This matches the customer on the document — saving will link the new policy to this vehicle.</p>
+              ) : (
+                <p className="text-amber-700">This looks like an ownership change or a shared vehicle. Confirm who this new policy belongs to.</p>
+              )}
+            </div>
+            {existingOwner && (
+              <button
+                onClick={() => onProceed({
+                  vehicleId: chosenVehicle.id,
+                  customer: { id: chosenVehicle.customer_id },
+                  classification,
+                  makeModel,
+                  regNormalized: reg.normalized || vm.regNormalized,
+                })}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 text-white font-semibold text-sm"
+              >
+                <Check className="w-4 h-4" /> Save policy for {existingOwner.first_name} {existingOwner.last_name}
+              </button>
+            )}
+            <button onClick={() => setStep('customer')} className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm">
+              Different customer
+            </button>
+            <button onClick={() => setStep('vehicle')} className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold text-sm">Back</button>
+          </>
+        )}
+
+        {step === 'customer' && (
+          <>
+            <h3 className="text-sm font-bold text-slate-900">Which customer owns this vehicle?</h3>
+            {vm.customerMatches.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-sm text-slate-600">Possible matches from your CRM — confirm the right one:</p>
+                {vm.customerMatches.map((c) => (
+                  <button key={c.id}
+                    onClick={() => onProceed({
+                      customer: c,
+                      classification,
+                      makeModel,
+                      regNormalized: reg.normalized || vm.regNormalized,
+                    })}
+                    className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-400 hover:bg-teal-50/50 transition-colors">
+                    <p className="font-semibold text-slate-900 text-sm">{c.first_name} {c.last_name}</p>
+                    <p className="text-xs text-slate-500">{c.phone}{c.city ? ` · ${c.city}` : ''}</p>
+                  </button>
+                ))}
+                <button
+                  onClick={() => onProceed({
+                    customer: 'new',
+                    classification,
+                    makeModel,
+                    regNormalized: reg.normalized || vm.regNormalized,
+                  })}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 text-white font-semibold text-sm"
+                >
+                  <UserPlus className="w-4 h-4" /> Create new customer
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-600">No existing customer matches this document. A new customer will be created from the extracted name and mobile.</p>
+                <button
+                  onClick={() => onProceed({
+                    customer: 'new',
+                    classification,
+                    makeModel,
+                    regNormalized: reg.normalized || vm.regNormalized,
+                  })}
+                  disabled={!(vm.makeModel !== undefined)}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 text-white font-semibold text-sm disabled:opacity-50"
+                >
+                  <UserPlus className="w-4 h-4" /> Continue with new customer
+                </button>
+              </div>
+            )}
+            <button onClick={() => setStep('vehicle')} className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold text-sm">Back</button>
+          </>
+        )}
       </div>
     </div>
   );
