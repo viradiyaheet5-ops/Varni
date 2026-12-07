@@ -4,8 +4,11 @@ import { supabase } from '@/lib/supabase';
 import { getAvatarColor, formatDate } from '@/lib/utils';
 import type { Customer, CustomerInput, CustomerStatus, CustomerType } from '@/types';
 import { exportRows } from '@/lib/exportRows';
-import { deleteSavedFilter, loadSavedFilters, saveFilter, type SavedFilter } from '@/lib/bulk';
+import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeleteCustomers, deleteAllCustomers, useIsManager, type SavedFilter } from '@/lib/bulk';
 import BulkActionBar, { Pagination, RowCheckbox, SaveFilterButton, SavedFilterChips, SelectAllCheckbox } from '@/components/BulkActionBar';
+import DeleteAllDialog from '@/components/DeleteAllDialog';
+import { logAudit } from '@/lib/ai';
+import type { BulkResult } from '@/lib/bulk';
 import type { BulkResult } from '@/lib/bulk';
 import CustomerForm from '@/components/CustomerForm';
 import CustomerDetail from '@/pages/CustomerDetail';
@@ -50,6 +53,9 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>(() => loadSavedFilters('customers'));
+  const isManager = useIsManager();
+  const [showDeleteAll, setShowDeleteAll] = useState(false);
+  const [deleteAllBusy, setDeleteAllBusy] = useState(false);
 
   useEffect(() => {
     if (preselectCustomer) {
@@ -125,6 +131,7 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
 
   const allPageSelected = pageRows.length > 0 && pageRows.every((c) => selectedIds.has(c.id));
   const somePageSelected = pageRows.some((c) => selectedIds.has(c.id));
+  const allFilteredSelected = filtered.length > 0 && filtered.every((c) => selectedIds.has(c.id));
 
   const toggleSelectAll = () => {
     setSelectedIds((prev) => {
@@ -133,6 +140,12 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
       else pageRows.forEach((c) => next.add(c.id));
       return next;
     });
+  };
+
+  // Select / deselect ALL records matching the current filters (every page).
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(filtered.map((c) => c.id)));
   };
 
   const handleBulkDone = (result: BulkResult) => {
@@ -181,6 +194,22 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
   const handleDeleted = () => {
     setSelected(null);
     loadCustomers();
+  };
+
+  const handleDeleteAll = async () => {
+    setDeleteAllBusy(true);
+    const result = await deleteAllCustomers();
+    setDeleteAllBusy(false);
+    if (result.ok) {
+      setShowDeleteAll(false);
+      setNotice(result.message);
+      setError(null);
+      setSelectedIds(new Set());
+      loadCustomers();
+    } else {
+      setError(result.message);
+    }
+    return result;
   };
 
   const clearFilters = () => {
@@ -383,9 +412,27 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
         </div>
       ) : (
         <>
-          <div className="bg-white rounded-xl border border-slate-200 px-4 py-2 flex items-center gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 px-4 py-2 flex items-center gap-3 flex-wrap">
             <SelectAllCheckbox checked={allPageSelected} indeterminate={somePageSelected} onChange={toggleSelectAll} />
             <span className="text-xs text-slate-500">Select all on this page</span>
+            <span className="text-slate-200">|</span>
+            <button
+              onClick={toggleSelectAllFiltered}
+              className="text-xs font-semibold text-teal-600 hover:text-teal-700"
+            >
+              {allFilteredSelected ? 'Deselect all' : `Select all ${filtered.length} matching`}
+            </button>
+            {isManager && filtered.length > 0 && (
+              <button
+                onClick={async () => {
+                  await logAudit('data-management', 'delete_all_opened', 'customers', null, { count: filtered.length });
+                  setShowDeleteAll(true);
+                }}
+                className="ml-auto text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete all
+              </button>
+            )}
           </div>
           <div className="space-y-2.5">
             {pageRows.map((customer) => {
@@ -423,6 +470,18 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
           </div>
           <Pagination page={page} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
         </>
+      )}
+
+      {/* Primary-Manager-only delete all (with typed confirmation) */}
+      {showDeleteAll && (
+        <DeleteAllDialog
+          scope="customers"
+          count={filtered.length}
+          busy={deleteAllBusy}
+          error={error}
+          onCancel={() => { setShowDeleteAll(false); setError(null); }}
+          onConfirm={handleDeleteAll}
+        />
       )}
 
       {/* Customer form modal */}

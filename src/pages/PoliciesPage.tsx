@@ -3,8 +3,10 @@ import { Archive, Download, FileText, RefreshCw, Search, Shield, SlidersHorizont
 import { supabase } from '@/lib/supabase';
 import { formatINR, formatDate } from '@/lib/utils';
 import { exportRows } from '@/lib/exportRows';
-import { deleteSavedFilter, loadSavedFilters, saveFilter, type BulkResult, type SavedFilter, type SortKey } from '@/lib/bulk';
+import { deleteSavedFilter, loadSavedFilters, saveFilter, hardDeletePolicies, deleteAllPolicies, useIsManager, type BulkResult, type SavedFilter, type SortKey } from '@/lib/bulk';
 import BulkActionBar, { Pagination, RowCheckbox, SaveFilterButton, SavedFilterChips, SelectAllCheckbox } from '@/components/BulkActionBar';
+import DeleteAllDialog from '@/components/DeleteAllDialog';
+import { logAudit } from '@/lib/ai';
 import { daysUntil } from '@/lib/renewalMessages';
 import type { Policy, PolicyStatus, PolicyType } from '@/types';
 
@@ -83,6 +85,9 @@ export default function PoliciesPage() {
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>(() => loadSavedFilters('policies'));
+  const isManager = useIsManager();
+  const [showDeleteAll, setShowDeleteAll] = useState(false);
+  const [deleteAllBusy, setDeleteAllBusy] = useState(false);
 
   const today = new Date().toISOString().split('T')[0];
   const thirtyAhead = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
@@ -224,6 +229,7 @@ export default function PoliciesPage() {
 
   const allPageSelected = pageRows.length > 0 && pageRows.every((r) => selectedIds.has(r.id));
   const somePageSelected = pageRows.some((r) => selectedIds.has(r.id));
+  const allFilteredSelected = sorted.length > 0 && sorted.every((r) => selectedIds.has(r.id));
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -241,6 +247,12 @@ export default function PoliciesPage() {
     });
   };
 
+  // Select / deselect ALL policies matching the current filters (every page).
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(sorted.map((r) => r.id)));
+  };
+
   const toggleSort = (key: SortKey) => {
     if (sort.key === key) setSort((s) => ({ key, asc: !s.asc }));
     else setSort({ key, asc: true });
@@ -255,6 +267,22 @@ export default function PoliciesPage() {
       setNotice(null);
       setError(result.message);
     }
+  };
+
+  const handleDeleteAll = async () => {
+    setDeleteAllBusy(true);
+    const result = await deleteAllPolicies();
+    setDeleteAllBusy(false);
+    if (result.ok) {
+      setShowDeleteAll(false);
+      setNotice(result.message);
+      setError(null);
+      setSelectedIds(new Set());
+      load();
+    } else {
+      setError(result.message);
+    }
+    return result;
   };
 
   const exportSelectedOrFiltered = (format: 'csv' | 'xlsx') => {
@@ -495,6 +523,18 @@ export default function PoliciesPage() {
         </div>
       )}
 
+      {/* Manager-only delete all (with typed confirmation) */}
+      {showDeleteAll && (
+        <DeleteAllDialog
+          scope="policies"
+          count={sorted.length}
+          busy={deleteAllBusy}
+          error={error}
+          onCancel={() => { setShowDeleteAll(false); setError(null); }}
+          onConfirm={handleDeleteAll}
+        />
+      )}
+
       {selectedIds.size > 0 && (
         <BulkActionBar
           table="policies"
@@ -530,8 +570,7 @@ export default function PoliciesPage() {
                   <tr className="bg-slate-50 border-b border-slate-200 text-left text-xs text-slate-500 uppercase tracking-wide">
                     <th className="px-4 py-3">
                       <SelectAllCheckbox checked={allPageSelected} indeterminate={somePageSelected} onChange={toggleSelectAll} />
-                    </th>
-                    {SORT_HEADERS.map((h) => (
+                    </th>                    {SORT_HEADERS.map((h) => (
                       <th key={h.key} className="px-4 py-3 font-semibold cursor-pointer select-none" onClick={() => toggleSort(h.key)}>
                         <span className="flex items-center gap-1">
                           {h.label}
@@ -595,6 +634,22 @@ export default function PoliciesPage() {
             </div>
           </div>
           <Pagination page={page} pageSize={PAGE_SIZE} total={sorted.length} onPage={setPage} />
+          <div className="bg-white rounded-xl border border-slate-200 px-4 py-2 flex items-center gap-3 flex-wrap">
+            <button onClick={toggleSelectAllFiltered} className="text-xs font-semibold text-teal-600 hover:text-teal-700">
+              {allFilteredSelected ? 'Deselect all' : `Select all ${sorted.length} matching filters`}
+            </button>
+            {isManager && sorted.length > 0 && (
+              <button
+                onClick={async () => {
+                  await logAudit('data-management', 'delete_all_opened', 'policies', null, { count: sorted.length });
+                  setShowDeleteAll(true);
+                }}
+                className="ml-auto text-xs font-bold text-rose-600 hover:text-rose-700 flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete all
+              </button>
+            )}
+          </div>
         </>
       )}
     </div>

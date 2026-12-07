@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/context/AuthContext';
 
 // Current user's profiles.role ('manager' = Primary Manager). Cached per session.
 export function useIsManager(): boolean {
@@ -204,15 +203,6 @@ export async function deleteAllCustomers(): Promise<BulkResult> {
   const affected = typeof data === 'number' ? data : 0;
   await auditDelete('delete_all', 'customers', null, { count: affected });
   return { ok: true, affected, message: `${affected} customer${affected !== 1 ? 's' : ''} permanently deleted` };
-}
-
-// Customer ids currently matching the given filters (all pages, not just the
-// loaded slice — the pages load the full filtered set client-side).
-export function filteredCustomerIds(
-  rows: { id: string }[],
-  predicate: (c: { id: string }) => boolean,
-): string[] {
-  return rows.filter(predicate).map((r) => r.id);
 }
 
 // ---------- shared query helpers ----------

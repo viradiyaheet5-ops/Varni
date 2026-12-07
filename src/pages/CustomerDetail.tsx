@@ -23,7 +23,7 @@ import ActivitiesSection from '@/components/ActivitiesSection';
 import DocumentsSection from '@/components/DocumentsSection';
 import FinancialProfileSection from '@/components/FinancialProfileSection';
 import CommunicationHistory from '@/components/CommunicationHistory';
-import { callEdgeFunction } from '@/lib/ai';
+import { callEdgeFunction, logAudit } from '@/lib/ai';
 import QuickMessageComposer, { type ComposerPolicy } from '@/components/QuickMessageComposer';
 import { ActivityForm } from '@/components/ActivitiesSection';
 
@@ -73,6 +73,8 @@ export default function CustomerDetail({ customer, onBack, onEdit, onDeleted }: 
   const [showFamilyForm, setShowFamilyForm] = useState(false);
   const [editingFamily, setEditingFamily] = useState<FamilyMember | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [msgAction, setMsgAction] = useState<QuickMsgAction>(null);
   const [commsKey, setCommsKey] = useState(0);
 
@@ -102,8 +104,21 @@ export default function CustomerDetail({ customer, onBack, onEdit, onDeleted }: 
   }, [loadData]);
 
   const handleDelete = async () => {
-    const { error } = await supabase.from('customers').delete().eq('id', customer.id);
-    if (!error) onDeleted();
+    setDeleting(true);
+    setDeleteError(null);
+    // move to trash (recoverable) rather than a hard cascade delete
+    const { error } = await supabase
+      .from('customers')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', customer.id);
+    if (error) {
+      setDeleting(false);
+      setDeleteError(`Could not delete ${fullName}: ${error.message}. Please try again.`);
+      return;
+    }
+    await logAudit('data-management', 'soft_delete', 'customers', customer.id, { name: fullName });
+    setDeleting(false);
+    onDeleted();
   };
 
   const handleDeleteFamily = async (id: string) => {
@@ -425,20 +440,24 @@ export default function CustomerDetail({ customer, onBack, onEdit, onDeleted }: 
             </div>
             <h3 className="text-lg font-bold text-slate-900 text-center">Delete Customer?</h3>
             <p className="text-slate-500 text-sm text-center mt-2">
-              This will permanently delete {fullName} and all associated data including family members, nominees, policies, vehicles, activities, and documents. This action cannot be undone.
+              {fullName} and all associated data — policies, vehicles, documents, activities — will be moved to Trash and hidden. You can restore them from the Trash view on the Customers page.
             </p>
+            {deleteError && (
+              <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700 mt-3">{deleteError}</div>
+            )}
             <div className="flex gap-3 mt-6">
               <button
-                onClick={() => setConfirmDelete(false)}
+                onClick={() => { setConfirmDelete(false); setDeleteError(null); }}
                 className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDelete}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700"
+                disabled={deleting}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700 disabled:opacity-50"
               >
-                Delete
+                {deleting ? 'Deleting...' : 'Delete'}
               </button>
             </div>
           </div>

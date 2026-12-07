@@ -9,6 +9,7 @@ import RenewalMessageComposer, { type ComposerCustomer } from '@/components/Rene
 import { buildPolicySubject } from '@/lib/renewalMessages';
 import { getAgentName } from '@/lib/communications';
 import { useAuth } from '@/context/AuthContext';
+import { logAudit } from '@/lib/ai';
 
 interface PoliciesSectionProps {
   customer: ComposerCustomer;
@@ -41,11 +42,16 @@ export default function PoliciesSection({ customer, policies, onChanged }: Polic
   const handleDelete = async () => {
     if (!confirmDelete) return;
     setDeleteError(null);
-    const { error } = await supabase.from('policies').delete().eq('id', confirmDelete.id);
+    // soft delete (recoverable) rather than a hard row delete
+    const { error } = await supabase
+      .from('policies')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', confirmDelete.id);
     if (error) {
-      setDeleteError('Could not delete this policy. Please try again.');
+      setDeleteError(`Could not delete policy ${confirmDelete.policy_number}: ${error.message}. Please try again.`);
       return;
     }
+    await logAudit('data-management', 'soft_delete', 'policies', confirmDelete.id, { policy_number: confirmDelete.policy_number });
     setConfirmDelete(null);
     onChanged();
   };
