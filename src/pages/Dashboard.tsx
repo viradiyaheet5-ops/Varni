@@ -256,7 +256,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       )}
 
       {/* Stat cards */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 sm:gap-3">
         {statCards.map((stat) => {
           const Icon = stat.icon;
           return (
@@ -270,7 +270,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
                   <Icon className="w-5 h-5" />
                 </div>
               </div>
-              <p className="text-2xl font-bold text-slate-900">
+              <p className="text-xl sm:text-2xl font-bold text-slate-900">
                 {loading ? '...' : <AnimatedNumber value={stat.value} />}
               </p>
               <p className="text-xs text-slate-500 mt-1">{stat.label}</p>
@@ -285,7 +285,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
           <h3 className="font-bold text-slate-900 text-sm">Quick actions</h3>
           <span className="text-xs text-slate-400">Common tasks</span>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
           {quickActions.map((action) => {
             const Icon = action.icon;
             return (
@@ -307,7 +307,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
       {/* Security Advisor */}
       <SecurityAdvisor />
 
-      <div className="grid lg:grid-cols-2 gap-6">
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-6">
         {/* Recent customers */}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="flex items-center justify-between p-5 border-b border-slate-100">
@@ -465,7 +465,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
                 ? Math.ceil((new Date(policy.expiry_date).getTime() - new Date(todayISO()).getTime()) / (1000 * 60 * 60 * 24))
                 : null;
               return (
-                <div key={policy.id} className="p-4 hover:bg-slate-50 transition-colors flex items-center gap-4 animate-page-enter" style={{ animationDelay: `${upcomingRenewals.indexOf(policy) * 55}ms` }}>
+                <div key={policy.id} className="p-3 sm:p-4 hover:bg-slate-50 transition-colors flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 animate-page-enter" style={{ animationDelay: `${upcomingRenewals.indexOf(policy) * 55}ms` }}>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="font-semibold text-slate-900 text-sm truncate">{customerName}</p>
@@ -473,7 +473,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
                     </div>
                     <p className="text-slate-500 text-xs mt-0.5 truncate">{policy.policy_number}</p>
                   </div>
-                  <div className="text-right flex-shrink-0">
+                  <div className="text-left sm:text-right sm:flex-shrink-0">
                     <p className="text-sm font-semibold text-amber-600">{formatDate(policy.expiry_date)}</p>
                     {daysUntilExpiry != null && (
                       <p className="text-xs text-slate-400 mt-0.5">
@@ -481,7 +481,7 @@ export default function Dashboard({ onNavigate, onSelectCustomer }: DashboardPro
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-col gap-1.5 flex-shrink-0">
+                  <div className="flex sm:flex-col gap-1.5 sm:ml-auto">
                     <button
                       onClick={() => handleOpenRenewalCustomer(policy.customer_id)}
                       className="flex items-center justify-center gap-1 text-xs font-semibold text-teal-600 hover:text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg transition-colors"

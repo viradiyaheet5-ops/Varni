@@ -45,7 +45,7 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
       {/* Main content */}
       <div className="flex-1 lg:ml-64 flex flex-col min-h-screen">
         {/* Top bar */}
-        <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
+        <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between sticky top-0 z-20 pt-[max(0.625rem,env(safe-area-inset-top))]">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setDrawerOpen(true)}
@@ -69,13 +69,13 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
         </header>
 
         {/* Page content */}
-        <main className="flex-1 p-4 pb-24 lg:pb-6 overflow-x-hidden">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-4 pb-24 lg:pb-8 overflow-x-hidden">
           {children}
         </main>
 
         {/* Mobile bottom nav */}
-        <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30">
-          <div className="flex items-center justify-around px-1 py-1">
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 pb-[env(safe-area-inset-bottom)]">
+          <div className="flex items-center justify-around px-1 py-1.5">
             {MOBILE_NAV_KEYS.map((key) => {
               const item = NAV_ITEMS.find((n) => n.key === key)!;
               const Icon = item.icon;
@@ -84,7 +84,7 @@ export default function Layout({ activeKey, onNavigate, children }: LayoutProps)
                 <button
                   key={key}
                   onClick={() => handleNavigate(key)}
-                  className={`flex flex-col items-center gap-0.5 px-2 py-2 rounded-lg transition-colors min-w-0 flex-1 ${
+                  className={`flex flex-col items-center gap-0.5 px-1 py-1.5 rounded-xl transition-colors min-w-0 flex-1 active:scale-95 ${
                     isActive ? 'text-teal-600' : 'text-slate-400'
                   }`}
                 >

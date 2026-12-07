@@ -21,10 +21,11 @@ export default function ModalForm({ title, onClose, children, maxWidth = 'lg:max
 
   return (
     <div className={`fixed inset-0 bg-slate-900/60 z-50 flex items-end lg:items-center justify-center overflow-y-auto animate-modal-backdrop ${closing ? 'opacity-0 transition-opacity duration-200' : ''}`}>
-      <div className={`bg-white w-full ${maxWidth} rounded-t-2xl lg:rounded-2xl max-h-[92vh] overflow-y-auto animate-modal-panel ${closing ? 'scale-[0.98] opacity-0 transition-all duration-200' : ''}`}>
+      <div className={`bg-white w-full ${maxWidth} rounded-t-2xl lg:rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto animate-modal-panel ${closing ? 'scale-[0.98] opacity-0 transition-all duration-200' : ''}`}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
+          <div className="absolute left-1/2 -translate-x-1/2 top-1.5 w-10 h-1 rounded-full bg-slate-200 lg:hidden" aria-hidden="true" />
           <h2 className="font-bold text-slate-900 text-lg">{title}</h2>
-          <button onClick={requestClose} className="text-slate-400 hover:text-slate-600 hover:scale-105" aria-label="Close dialog">
+          <button onClick={requestClose} className="text-slate-400 hover:text-slate-600 hover:scale-105 p-1 -m-1" aria-label="Close dialog">
             <X className="w-6 h-6" />
           </button>
         </div>

@@ -316,7 +316,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
 
           {/* Chat */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="max-h-[400px] overflow-y-auto p-4 space-y-3">
+            <div className="h-[min(60dvh,480px)] overflow-y-auto p-4 space-y-3">
               {messages.length === 0 ? (
                 <div className="text-center py-8">
                   <MessageCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
@@ -346,7 +346,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
             </div>
 
             {/* Input */}
-            <div className="border-t border-slate-100 p-3 flex gap-2">
+            <div className="border-t border-slate-100 p-3 flex gap-2 sticky bottom-0 bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -476,7 +476,7 @@ function NewSessionForm({ preselectCustomer, onCreate, onCancel }: {
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-end lg:items-center justify-center overflow-y-auto">
-      <div className="bg-white w-full lg:max-w-lg rounded-t-2xl lg:rounded-2xl max-h-[92vh] overflow-y-auto">
+      <div className="bg-white w-full lg:max-w-lg rounded-t-2xl lg:rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
           <h2 className="font-bold text-slate-900 text-lg">New AI Consultation</h2>
           <button onClick={onCancel} className="text-slate-400 hover:text-slate-600"><X className="w-6 h-6" /></button>

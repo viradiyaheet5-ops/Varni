@@ -567,7 +567,59 @@ export default function PoliciesPage() {
         </div>
       ) : (
         <>
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          {/* Mobile: card list; Desktop: table */}
+          <div className="lg:hidden space-y-3">
+            {pageRows.map((p) => {
+              const days = p.expiry_date ? daysUntil(p.expiry_date) : null;
+              const dueSoon = p.status === 'active' && days != null && days <= 30;
+              const d = (p.details ?? {}) as Record<string, unknown>;
+              return (
+                <div key={p.id} className={`bg-white rounded-2xl border border-slate-200 p-4 ${selectedIds.has(p.id) ? 'ring-2 ring-teal-500/40' : ''}`}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-slate-900 truncate">{p.customers ? `${p.customers.first_name} ${p.customers.last_name}` : '—'}</p>
+                      <p className="text-xs text-slate-400">{p.customers?.phone}</p>
+                    </div>
+                    <RowCheckbox checked={selectedIds.has(p.id)} onChange={() => toggleSelect(p.id)} />
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap mt-2">
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${TYPE_COLORS[p.policy_type]}`}>{p.policy_type}</span>
+                    <span className="text-xs font-medium text-slate-900 flex items-center gap-1"><FileText className="w-3 h-3 text-slate-400" />{p.policy_number}</span>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full capitalize ${STATUS_COLORS[p.status]}`}>{p.status}</span>
+                    {p.archived && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-800 text-white uppercase">Arch</span>}
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1 truncate">{p.insurer}{p.product_name ? ` · ${p.product_name}` : ''}</p>
+                  <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-100 text-xs">
+                    <div>
+                      <p className="text-slate-400">Premium</p>
+                      <p className="font-semibold text-slate-900">{formatINR(p.premium)}</p>
+                      {p.premium_frequency && <p className="text-[10px] text-slate-400 capitalize">{p.premium_frequency.replace('_', '-')}</p>}
+                    </div>
+                    <div>
+                      <p className="text-slate-400">Commission</p>
+                      <p className="font-semibold text-slate-900">{commissionByPolicy.has(p.id) ? formatINR(commissionByPolicy.get(p.id)!) : '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-400">Renewal Due</p>
+                      <p className="font-semibold text-slate-900">{p.expiry_date ? formatDate(p.expiry_date) : '—'}</p>
+                      {dueSoon && (
+                        <p className={`text-[10px] font-semibold ${days! < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+                          {days! < 0 ? `${Math.abs(days!)}d overdue` : `${days}d left`}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {(String(d['responsible_agent'] ?? '') || String(d['hastak'] ?? '')) !== '' && (
+                    <p className="text-[11px] text-slate-500 mt-2">
+                      {String(d['responsible_agent'] ?? '')}{d['hastak'] ? ` · HASTAK: ${String(d['hastak'])}` : ''}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden lg:block bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>

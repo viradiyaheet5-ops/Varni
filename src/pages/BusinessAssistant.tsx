@@ -172,7 +172,7 @@ export default function BusinessAssistant() {
           <div className="p-4 border-b border-slate-100">
             <h3 className="font-bold text-slate-900 text-sm">Recent Questions</h3>
           </div>
-          <div className="max-h-[400px] overflow-y-auto divide-y divide-slate-50">
+          <div className="max-h-[min(50dvh,400px)] overflow-y-auto divide-y divide-slate-50">
             {recentQueries.map((q) => (
               <div key={q.id} className="p-4 space-y-2">
                 <div className="flex items-start gap-2">
