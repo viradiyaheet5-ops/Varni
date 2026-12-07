@@ -27,6 +27,7 @@ import type { NavKey } from '@/lib/navigation';
 import type { Customer } from '@/types';
 import { PageTransition } from '@/components/Animated';
 import StartupSplash from '@/components/StartupSplash';
+import PwaBridge from '@/components/PwaBridge';
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -125,6 +126,7 @@ function AppContent() {
     <>
       {appView}
       {showSplash && <StartupSplash onComplete={completeSplash} />}
+      {user && <PwaBridge />}
     </>
   );
 }

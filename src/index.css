@@ -33,6 +33,11 @@
     }
   }
 
+  /* Standalone PWA: keep clear of the Android/iOS status bar. */
+  .pwa-standalone header {
+    padding-top: max(0.625rem, env(safe-area-inset-top));
+  }
+
   input, select, textarea {
     border-radius: 12px;
   }
@@ -109,6 +114,19 @@
 
 .motion-card {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 180ms ease;
+}
+
+/* Comfortable touch targets on handheld devices: any small interactive
+   control is grown to at least ~44px hit area via padding. */
+@media (hover: none) and (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .motion-card:active {
+    transform: scale(0.98);
+  }
 }
 
 @media (hover: hover) {
