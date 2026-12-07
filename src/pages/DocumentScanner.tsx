@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { callEdgeFunction, logAudit } from '@/lib/ai';
 import { formatDate } from '@/lib/utils';
 import CustomerPicker from '@/components/CustomerPicker';
+import { classifyVehicle, classLabel, normalizeRegNumber, toVehicleType } from '@/lib/vehicleReg';
 import type { DocumentScan, Customer, PolicyType } from '@/types';
 
 interface ExtractedField {
@@ -38,6 +39,12 @@ const FIELDS: { key: string; label: string; type?: 'date' | 'number' }[] = [
   { key: 'premium', label: 'Premium', type: 'number' },
   { key: 'sum_insured', label: 'Sum insured', type: 'number' },
   { key: 'vehicle_number', label: 'Vehicle number' },
+  { key: 'vehicle_make_model', label: 'Vehicle make & model' },
+  { key: 'vehicle_class', label: 'Vehicle class' },
+  { key: 'idv', label: 'IDV' },
+  { key: 'tp_coverage', label: 'TP coverage' },
+  { key: 'chassis_number', label: 'Chassis number' },
+  { key: 'engine_number', label: 'Engine number' },
   { key: 'renewal_due_date', label: 'Renewal Due Date', type: 'date' },
   { key: 'policy_start', label: 'Policy start', type: 'date' },
   { key: 'agent', label: 'Agent (Code Details)' },
@@ -82,6 +89,19 @@ export default function DocumentScanner() {
     customerMatches: Customer[];
     existingPolicy: boolean;
     name: string;
+  }>(null);
+  // vehicle match result before save (motor documents)
+  const [vehicleMatch, setVehicleMatch] = useState<null | {
+    scanId: string;
+    regNormalized: string;
+    regDisplay: string;
+    regValid: boolean;
+    regError?: string;
+    regInput: string;
+    classification: 'two_wheeler' | 'four_wheeler' | 'other_motor';
+    makeModel: string;
+    existingVehicles: { id: string; registration_number: string; customer_id: string; customers?: { first_name: string; last_name: string; phone: string } | null }[];
+    customerMatches: Customer[];
   }>(null);
 
   const load = useCallback(async () => {
@@ -232,6 +252,46 @@ export default function DocumentScanner() {
 
     setError(null);
 
+    // MOTOR documents: resolve the vehicle first (normalize, validate, find duplicates)
+    const vehicleNumberRaw = (fields.vehicle_number?.value ?? '').trim();
+    const catRaw = (fields.policy_category?.value ?? '').toLowerCase();
+    const isMotor = catRaw.includes('motor') || catRaw.includes('car') || catRaw.includes('bike') || catRaw.includes('vehicle') || !!vehicleNumberRaw;
+    if (isMotor && vehicleNumberRaw) {
+      const reg = normalizeRegNumber(vehicleNumberRaw);
+      const makeModel = (fields.vehicle_make_model?.value ?? '').trim();
+      const clsRaw = (fields.vehicle_class?.value ?? '').toLowerCase();
+      const classification: 'two_wheeler' | 'four_wheeler' | 'other_motor' =
+        clsRaw.includes('two') ? 'two_wheeler' :
+        clsRaw.includes('four') ? 'four_wheeler' :
+        clsRaw.includes('other') ? 'other_motor' :
+        classifyVehicle(makeModel, fields.vehicle_class?.value ?? null);
+
+      // duplicate vehicle search on the normalized registration
+      let existingVehicles: { id: string; registration_number: string; customer_id: string; customers?: { first_name: string; last_name: string; phone: string } | null }[] = [];
+      if (reg.normalized) {
+        const { data } = await supabase
+          .from('vehicles')
+          .select('id, registration_number, customer_id, customers(first_name, last_name, phone)')
+          .eq('registration_number', reg.normalized)
+          .limit(5);
+        existingVehicles = (data ?? []) as typeof existingVehicles;
+      }
+
+      setVehicleMatch({
+        scanId: scan.id,
+        regNormalized: reg.normalized,
+        regDisplay: reg.display,
+        regValid: reg.valid,
+        regError: reg.error,
+        regInput: vehicleNumberRaw,
+        classification,
+        makeModel,
+        existingVehicles,
+        customerMatches: [],
+      });
+      return;
+    }
+
     // prefer the linked customer; otherwise search by mobile, then name
     let customerMatches: Customer[] = [];
     if (scan.customer_id) {
@@ -262,6 +322,92 @@ export default function DocumentScanner() {
       existingPolicy,
       name: name || scan.file_name,
     });
+  };
+
+  // Save a motor policy: create/reuse the vehicle, link customer, then insert policy
+  const saveMotorPolicy = async (
+    scan: DocumentScan,
+    vm: NonNullable<typeof vehicleMatch>,
+    choice: { vehicleId?: string; customer: Customer | 'new' },
+  ) => {
+    const ext = (scan.extracted ?? {}) as ExtractionShape;
+    const fields = normalizeFields(ext);
+    const toNum = (v?: string | null) => (v ? parseFloat(v.replace(/[^0-9.]/g, '')) || null : null);
+
+    // resolve customer (never silently create duplicates)
+    let customerId: string;
+    if (choice.customer === 'new') {
+      const name = (fields.customer_name?.value ?? '').trim();
+      if (!name) { setError('Cannot create a customer without a name — link one instead.'); return; }
+      const parts = name.split(/\s+/);
+      const { data, error: insErr } = await supabase
+        .from('customers')
+        .insert({ first_name: parts[0], last_name: parts.slice(1).join(' ') || '-', phone: (fields.mobile?.value ?? '').replace(/\D/g, '') || '-' })
+        .select('id')
+        .single();
+      if (insErr || !data) { setError('Could not create the customer record.'); return; }
+      customerId = data.id;
+    } else {
+      customerId = choice.customer.id;
+    }
+
+    // reuse existing vehicle or create a classified new one
+    let vehicleId: string | null = null;
+    if (choice.vehicleId) {
+      vehicleId = choice.vehicleId;
+    } else {
+      const vt = toVehicleType(vm.classification);
+      const { data, error: vehErr } = await supabase
+        .from('vehicles')
+        .insert({
+          customer_id: customerId,
+          registration_number: vm.regNormalized,
+          vehicle_type: vt,
+          make: vm.makeModel.split(/\s+/)[0] || null,
+          model: vm.makeModel.split(/\s+/).slice(1).join(' ') || null,
+          insurance_expiry: fields.renewal_due_date?.value || null,
+          notes: 'Added from document scan.',
+        })
+        .select('id')
+        .single();
+      if (vehErr || !data) { setError('Could not save the vehicle record.'); return; }
+      vehicleId = data.id;
+    }
+
+    const insurer = (fields.insurer?.value ?? '').trim();
+    const policyNumber = (fields.policy_number?.value ?? '').trim();
+    if (!insurer || !policyNumber) { setError('Insurer and policy number are required. Fill them in before saving.'); return; }
+
+    const idv = toNum(fields.idv?.value);
+    const tp = fields.tp_coverage?.value ?? null;
+    const details: Record<string, unknown> = {
+      vehicle_registration: vm.regNormalized,
+      vehicle_make_model: vm.makeModel || null,
+    };
+    if (idv) details['idv'] = idv;
+    if (tp) details['motor_policy_type'] = 'third_party';
+
+    const { error: err } = await supabase.from('policies').insert({
+      agent_id: user!.id,
+      customer_id: customerId,
+      vehicle_id: vehicleId,
+      policy_type: 'motor',
+      insurer,
+      policy_number: policyNumber,
+      product_name: fields.product_name?.value ?? null,
+      premium: toNum(fields.premium?.value),
+      coverage_amount: idv,
+      start_date: fields.policy_start?.value || null,
+      expiry_date: fields.renewal_due_date?.value || null,
+      status: 'active',
+      details,
+      notes: `Imported from document scan. TP coverage: ${tp ?? '—'}. Agent: ${fields.agent?.value ?? '—'}.`,
+    });
+    if (err) { setError('Could not save as policy.'); return; }
+    await supabase.from('document_scans').update({ verified: true, verified_at: new Date().toISOString() }).eq('id', scan.id);
+    await logAudit('document-scanner', 'save_as_policy', 'document_scans', scan.id);
+    setVehicleMatch(null);
+    load();
   };
 
   // Save policy against a chosen (or new) customer from the match dialog
@@ -568,6 +714,22 @@ export default function DocumentScanner() {
             </button>
           </div>
         </>
+      )}
+
+      {/* Vehicle match dialog for motor documents */}
+      {vehicleMatch && (
+        <VehicleMatchDialog
+          vm={vehicleMatch}
+          onClose={() => setVehicleMatch(null)}
+          onProceed={(choice) => {
+            const scan = scans.find((s) => s.id === vehicleMatch.scanId);
+            if (scan) saveMotorPolicy(scan, vehicleMatch, choice);
+          }}
+          onFallbackToCustomerMatch={() => {
+            const scan = scans.find((s) => s.id === vehicleMatch.scanId);
+            if (scan) { setVehicleMatch(null); findMatches(scan); }
+          }}
+        />
       )}
     </div>
   );

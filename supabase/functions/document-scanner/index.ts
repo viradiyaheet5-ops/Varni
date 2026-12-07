@@ -60,6 +60,12 @@ Return ONLY a valid JSON object with exactly this shape:
     "premium":         { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
     "sum_insured":     { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
     "vehicle_number":  { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "vehicle_make_model": { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "vehicle_class":   { "value": "two_wheeler"|"four_wheeler"|"other_motor"|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "idv":             { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "tp_coverage":     { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "chassis_number":  { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "engine_number":   { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
     "renewal_due_date":{ "value": string|null (YYYY-MM-DD), "confidence": "high"|"medium"|"low", "original_text": string|null },
     "policy_start":    { "value": string|null (YYYY-MM-DD), "confidence": "high"|"medium"|"low", "original_text": string|null },
     "agent":           { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null }
@@ -74,6 +80,10 @@ STRICT RULES:
 - If a field is not in the document, use null for its value. NEVER guess or invent missing information — a blank is always better than a fabricated value.
 - confidence: "high" = clearly printed and unambiguous; "medium" = reconstructed through context (e.g. OCR noise, unusual format); "low" = uncertain or conflicting.
 - "renewal_due_date" is the date the next renewal payment is due (Renewal Due Date). Use the policy expiry/valid-until date for it when the document labels it expiry but clearly means the next renewal date.
+- "vehicle_class" (motor documents only): "two_wheeler" for motorcycles/scooters, "four_wheeler" for private cars/SUVs/vans, "other_motor" for commercial vehicles, three-wheelers, buses or anything uncertain. Judge from the make/model/type of vehicle printed on the document, NOT from the registration number. Leave null if the document is not a motor policy.
+- "vehicle_make_model" is the vehicle description as printed (e.g. "Maruti Swift VXi", "Honda Activa 6G").
+- "idv" is the Insured Declared Value (motor only). "tp_coverage" is the Third Party liability coverage amount or description if present (motor only).
+- "chassis_number" and "engine_number" are the last-printed full chassis/engine numbers (motor only).
 - Mobile numbers: keep only digits, and if it looks like a 10-digit Indian number keep it as-is; list any reformatting in corrections.
 
 Document file name: ${fileName}
