@@ -46,21 +46,35 @@ async function extractWithGemini(textContent: string, fileName: string): Promise
     throw new Error("Gemini API key is not configured. Add GEMINI_API_KEY as an edge function secret.");
   }
 
-  const prompt = `You are an insurance document analyser. Extract the following fields from this insurance policy document.
-Return ONLY a valid JSON object with these keys (use null for fields not found):
+  const prompt = `You are an insurance document analyser for the Varni Insurance CRM. Extract fields from this insurance document (policy PDF, policy photograph transcript, customer document or renewal notice).
+
+Return ONLY a valid JSON object with exactly this shape:
 {
-  "policy_number": string|null,
-  "insurer": string|null,
-  "product_name": string|null,
-  "premium": string|null,
-  "sum_insured": string|null,
-  "policy_start": string|null,
-  "policy_expiry": string|null,
-  "nominee_name": string|null,
-  "nominee_relationship": string|null,
-  "important_exclusions": string|null,
-  "conditions": string|null
+  "fields": {
+    "customer_name":   { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "mobile":          { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "policy_number":   { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "insurer":         { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "policy_category": { "value": "life"|"health"|"motor"|"general"|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "product_name":    { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "premium":         { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "sum_insured":     { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "vehicle_number":  { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "renewal_due_date":{ "value": string|null (YYYY-MM-DD), "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "policy_start":    { "value": string|null (YYYY-MM-DD), "confidence": "high"|"medium"|"low", "original_text": string|null },
+    "agent":           { "value": string|null, "confidence": "high"|"medium"|"low", "original_text": string|null }
+  },
+  "corrections": [ { "field": string, "original": string, "suggested": string, "reason": string } ]
 }
+
+STRICT RULES:
+- "value" is the CLEANED value: normalize dates to YYYY-MM-DD (input may be DD/MM/YYYY, DD-MM-YY, "5 Jan 2026", etc.), strip currency text from amounts ("Rs 12,500/-" -> "12500"), trim extra spaces, and expand common insurer abbreviations (LIC, HDFC, ICICI, SBI, TATA, BAJAJ, NEW INDIA, UNITED INDIA, oriental, star health, etc.).
+- "original_text" keeps the EXACT raw text the value came from, so the agent can compare.
+- "corrections" lists every place you fixed a likely OCR/spelling error, reformatted a date or mobile number, or expanded an abbreviation. If the text was clean, return an empty array. NEVER change digits of policy numbers or amounts without listing the original in corrections.
+- If a field is not in the document, use null for its value. NEVER guess or invent missing information — a blank is always better than a fabricated value.
+- confidence: "high" = clearly printed and unambiguous; "medium" = reconstructed through context (e.g. OCR noise, unusual format); "low" = uncertain or conflicting.
+- "renewal_due_date" is the date the next renewal payment is due (Renewal Due Date). Use the policy expiry/valid-until date for it when the document labels it expiry but clearly means the next renewal date.
+- Mobile numbers: keep only digits, and if it looks like a 10-digit Indian number keep it as-is; list any reformatting in corrections.
 
 Document file name: ${fileName}
 Document content (text extracted):
@@ -153,7 +167,7 @@ Deno.serve(async (req: Request) => {
 
       const extracted = await extractWithGemini(fileContent ?? "", fileName ?? scan.file_name);
 
-      // Update scan with extracted data
+      // Update scan with extracted data (keeps old flat shape readable for older rows)
       await supabase
         .from("document_scans")
         .update({ extracted: extracted as unknown as Record<string, never> })
@@ -162,6 +176,7 @@ Deno.serve(async (req: Request) => {
       await supabase.from("audit_logs").insert({
         agent_id: user.id, module: "document-scanner", action: "extract",
         entity_type: "document_scans", entity_id: scanId,
+        details: { corrections: (extracted as { corrections?: unknown }).corrections ?? [] } as unknown as Record<string, unknown>,
       });
 
       return new Response(JSON.stringify({ extracted }), {

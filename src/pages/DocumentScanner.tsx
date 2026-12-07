@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import {
   ScanLine, Upload, X, Check, AlertCircle, Loader2, FileText,
-  Settings, ShieldCheck, RefreshCw,
+  Settings, ShieldCheck, RefreshCw, Pencil, UserPlus, UserCheck,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
@@ -10,19 +10,56 @@ import { formatDate } from '@/lib/utils';
 import CustomerPicker from '@/components/CustomerPicker';
 import type { DocumentScan, Customer, PolicyType } from '@/types';
 
-const EXTRACTED_FIELDS: { key: string; label: string }[] = [
+interface ExtractedField {
+  value: string | null;
+  confidence?: 'high' | 'medium' | 'low';
+  original_text?: string | null;
+}
+interface Correction {
+  field: string;
+  original: string;
+  suggested: string;
+  reason?: string;
+}
+interface ExtractionShape {
+  fields?: Record<string, ExtractedField>;
+  corrections?: Correction[];
+  // legacy flat shape (older scans)
+  [key: string]: unknown;
+}
+
+const FIELDS: { key: string; label: string; type?: 'date' | 'number' }[] = [
+  { key: 'customer_name', label: 'Customer name' },
+  { key: 'mobile', label: 'Mobile' },
   { key: 'policy_number', label: 'Policy number' },
   { key: 'insurer', label: 'Insurer' },
+  { key: 'policy_category', label: 'Policy category' },
   { key: 'product_name', label: 'Product name' },
-  { key: 'premium', label: 'Premium' },
-  { key: 'sum_insured', label: 'Sum insured' },
-  { key: 'policy_start', label: 'Policy start' },
-  { key: 'policy_expiry', label: 'Policy expiry' },
-  { key: 'nominee_name', label: 'Nominee name' },
-  { key: 'nominee_relationship', label: 'Nominee relationship' },
-  { key: 'important_exclusions', label: 'Important exclusions' },
-  { key: 'conditions', label: 'Conditions' },
+  { key: 'premium', label: 'Premium', type: 'number' },
+  { key: 'sum_insured', label: 'Sum insured', type: 'number' },
+  { key: 'vehicle_number', label: 'Vehicle number' },
+  { key: 'renewal_due_date', label: 'Renewal Due Date', type: 'date' },
+  { key: 'policy_start', label: 'Policy start', type: 'date' },
+  { key: 'agent', label: 'Agent (Code Details)' },
 ];
+
+const CONFIDENCE_STYLES: Record<string, string> = {
+  high: 'bg-emerald-50 text-emerald-700',
+  medium: 'bg-amber-50 text-amber-700',
+  low: 'bg-rose-50 text-rose-700',
+};
+
+function normalizeFields(ext: ExtractionShape): Record<string, ExtractedField> {
+  if (ext.fields) return ext.fields;
+  // legacy flat extraction: wrap each scalar
+  const out: Record<string, ExtractedField> = {};
+  for (const [k, v] of Object.entries(ext)) {
+    if (k === 'error' || k === 'raw' || k === 'fields' || k === 'corrections') continue;
+    if (v == null || typeof v === 'object') continue;
+    out[k] = { value: String(v), confidence: 'medium' };
+  }
+  return out;
+}
 
 export default function DocumentScanner() {
   const { user } = useAuth();
@@ -36,6 +73,16 @@ export default function DocumentScanner() {
   const [showConfig, setShowConfig] = useState(false);
   const [config, setConfig] = useState<Record<string, boolean> | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  // per-scan editable state: scanId -> field values being reviewed
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  // duplicate matching result before save
+  const [matching, setMatching] = useState<null | {
+    scanId: string;
+    customerMatches: Customer[];
+    existingPolicy: boolean;
+    name: string;
+  }>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,7 +151,7 @@ export default function DocumentScanner() {
     const textContent = await readFileAsText(pendingFile);
 
     setExtracting(scan.id);
-    const { data: extData, error: extErr } = await callEdgeFunction<{ extracted: Record<string, unknown> }>('document-scanner', {
+    const { data: extData, error: extErr } = await callEdgeFunction<{ extracted: ExtractionShape }>('document-scanner', {
       action: 'extract',
       scanId: scan.id,
       fileContent: textContent,
@@ -133,6 +180,35 @@ export default function DocumentScanner() {
     });
   };
 
+  const startEditing = (scan: DocumentScan) => {
+    const ext = (scan.extracted ?? {}) as ExtractionShape;
+    const fields = normalizeFields(ext);
+    const d: Record<string, string> = {};
+    for (const f of FIELDS) d[f.key] = fields[f.key]?.value ?? '';
+    setDraft(d);
+    setEditingId(scan.id);
+  };
+
+  const saveEdits = async (scan: DocumentScan) => {
+    const ext = (scan.extracted ?? {}) as ExtractionShape;
+    const fields = normalizeFields(ext);
+    const next: Record<string, ExtractedField> = { ...fields };
+    for (const f of FIELDS) {
+      const original = fields[f.key]?.value ?? null;
+      const edited = draft[f.key] || null;
+      if (edited !== original) {
+        next[f.key] = { ...(fields[f.key] ?? { confidence: 'high' }), value: edited, original_text: original ?? fields[f.key]?.original_text ?? null };
+      }
+    }
+    const { error: err } = await supabase
+      .from('document_scans')
+      .update({ extracted: { ...ext, fields: next } as unknown as Record<string, unknown> })
+      .eq('id', scan.id);
+    if (err) { setError('Could not save your edits.'); return; }
+    setEditingId(null);
+    load();
+  };
+
   const handleVerify = async (scan: DocumentScan) => {
     setVerifyingId(scan.id);
     const { error: err } = await supabase
@@ -145,26 +221,103 @@ export default function DocumentScanner() {
     load();
   };
 
-  const handleSaveAsPolicy = async (scan: DocumentScan & { customers: { first_name: string; last_name: string } | null }) => {
-    if (!scan.customer_id || !scan.extracted) return;
-    const ext = scan.extracted as Record<string, unknown>;
+  // Before saving: find matching customers and check for an existing policy
+  const findMatches = async (scan: DocumentScan & { customers: { first_name: string; last_name: string } | null }) => {
+    const ext = (scan.extracted ?? {}) as ExtractionShape;
+    const fields = normalizeFields(ext);
+    const name = (fields.customer_name?.value ?? '').trim();
+    const mobile = (fields.mobile?.value ?? '').replace(/\D/g, '');
+    const policyNumber = (fields.policy_number?.value ?? '').trim();
+    const insurer = (fields.insurer?.value ?? '').trim();
+
+    setError(null);
+
+    // prefer the linked customer; otherwise search by mobile, then name
+    let customerMatches: Customer[] = [];
+    if (scan.customer_id) {
+      const { data } = await supabase.from('customers').select('*').eq('id', scan.customer_id).maybeSingle();
+      if (data) customerMatches = [data as Customer];
+    } else if (mobile) {
+      const { data } = await supabase.from('customers').select('*').ilike('phone', `%${mobile.slice(-10)}%`).limit(5);
+      customerMatches = (data ?? []) as Customer[];
+    }
+    if (customerMatches.length === 0 && name) {
+      const firstName = name.split(/\s+/)[0];
+      const { data } = await supabase.from('customers').select('*').ilike('first_name', `%${firstName}%`).limit(5);
+      customerMatches = (data ?? []) as Customer[];
+    }
+
+    // existing policy with same number (insurer may be abbreviated in the doc)
+    let existingPolicy = false;
+    if (policyNumber) {
+      let q = supabase.from('policies').select('id').eq('policy_number', policyNumber).limit(1);
+      if (insurer) q = q.or(`insurer.ilike.%${insurer}%`);
+      const { data } = await q;
+      existingPolicy = (data ?? []).length > 0;
+    }
+
+    setMatching({
+      scanId: scan.id,
+      customerMatches,
+      existingPolicy,
+      name: name || scan.file_name,
+    });
+  };
+
+  // Save policy against a chosen (or new) customer from the match dialog
+  const savePolicyToCustomer = async (
+    scan: DocumentScan,
+    customer: Customer | 'new',
+  ) => {
+    const ext = (scan.extracted ?? {}) as ExtractionShape;
+    const fields = normalizeFields(ext);
+    const cat = (fields.policy_category?.value ?? '').toLowerCase();
+    const policyType: PolicyType = cat.includes('life') ? 'life' : cat.includes('health') ? 'health' : cat.includes('motor') ? 'motor' : 'general';
+    const toNum = (v?: string | null) => (v ? parseFloat(v.replace(/[^0-9.]/g, '')) || null : null);
+
+    let customerId = scan.customer_id;
+    if (customer === 'new') {
+      const name = (fields.customer_name?.value ?? '').trim();
+      if (!name) { setError('Cannot create a customer without a name — link one instead.'); return; }
+      const parts = name.split(/\s+/);
+      const { data, error: insErr } = await supabase
+        .from('customers')
+        .insert({
+          first_name: parts[0],
+          last_name: parts.slice(1).join(' ') || '-',
+          phone: (fields.mobile?.value ?? '').replace(/\D/g, '') || '-',
+        })
+        .select('id')
+        .single();
+      if (insErr || !data) { setError('Could not create the customer record.'); return; }
+      customerId = data.id;
+    } else {
+      customerId = customer.id;
+    }
+    if (!customerId) { setError('No customer linked — match one first.'); return; }
+
+    const insurer = (fields.insurer?.value ?? '').trim();
+    const policyNumber = (fields.policy_number?.value ?? '').trim();
+    if (!insurer || !policyNumber) { setError('Insurer and policy number are required. Fill them in before saving.'); return; }
+
     const { error: err } = await supabase.from('policies').insert({
       agent_id: user!.id,
-      customer_id: scan.customer_id,
-      policy_type: 'general',
-      insurer: (ext.insurer as string) ?? 'Unknown',
-      policy_number: (ext.policy_number as string) ?? 'N/A',
-      product_name: (ext.product_name as string) ?? null,
-      premium: ext.premium ? parseFloat(String(ext.premium).replace(/[^0-9.]/g, '')) || null : null,
-      coverage_amount: ext.sum_insured ? parseFloat(String(ext.sum_insured).replace(/[^0-9.]/g, '')) || null : null,
-      start_date: (ext.policy_start as string) ?? null,
-      expiry_date: (ext.policy_expiry as string) ?? null,
+      customer_id: customerId,
+      policy_type: policyType,
+      insurer,
+      policy_number: policyNumber,
+      product_name: fields.product_name?.value ?? null,
+      premium: toNum(fields.premium?.value),
+      coverage_amount: toNum(fields.sum_insured?.value),
+      start_date: fields.policy_start?.value || null,
+      expiry_date: fields.renewal_due_date?.value || null,
       status: 'active',
-      notes: `Imported from document scan. Exclusions: ${ext.important_exclusions ?? 'N/A'}`,
+      notes: `Imported from document scan. Vehicle: ${fields.vehicle_number?.value ?? '—'}. Agent: ${fields.agent?.value ?? '—'}.`,
     });
     if (err) { setError('Could not save as policy.'); return; }
     await supabase.from('document_scans').update({ verified: true, verified_at: new Date().toISOString() }).eq('id', scan.id);
     await logAudit('document-scanner', 'save_as_policy', 'document_scans', scan.id);
+    setMatching(null);
     load();
   };
 
@@ -226,8 +379,8 @@ export default function DocumentScanner() {
           <p className="text-sm font-semibold text-slate-700">
             {uploading ? 'Uploading...' : 'Upload policy document'}
           </p>
-          <p className="text-xs text-slate-400 mt-1">PDF or text file</p>
-          <input type="file" accept=".pdf,.txt,.text" onChange={handleFileSelect} className="hidden" disabled={uploading} />
+          <p className="text-xs text-slate-400 mt-1">PDF, photo or text file</p>
+          <input type="file" accept=".pdf,.txt,.text,image/*" onChange={handleFileSelect} className="hidden" disabled={uploading} />
         </label>
       </div>
 
@@ -245,8 +398,11 @@ export default function DocumentScanner() {
       ) : (
         <div className="space-y-3">
           {scans.map((scan) => {
-            const ext = scan.extracted as Record<string, unknown> | null;
-            const isExtracting = extracting === scan.id;
+            const ext = (scan.extracted ?? {}) as ExtractionShape;
+            const fields = normalizeFields(ext);
+            const corrections = ext.corrections ?? [];
+            const isEditing = editingId === scan.id;
+            const lowConfidence = FIELDS.filter((f) => fields[f.key]?.confidence === 'low' && fields[f.key]?.value);
             return (
               <div key={scan.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -275,37 +431,98 @@ export default function DocumentScanner() {
                   </div>
                 </div>
 
-                {isExtracting ? (
+                {extracting === scan.id ? (
                   <div className="flex items-center gap-2 text-sm text-slate-500 bg-slate-50 rounded-lg p-3">
                     <Loader2 className="w-4 h-4 animate-spin" /> Extracting data with AI...
                   </div>
-                ) : ext && Object.keys(ext).length > 0 ? (
+                ) : fields && Object.keys(fields).length > 0 ? (
                   <div className="space-y-2">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Extracted information (verify before saving):</p>
+                    {lowConfidence.length > 0 && !scan.verified && (
+                      <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 bg-rose-50 rounded-lg p-2.5">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        {lowConfidence.length} field{lowConfidence.length !== 1 ? 's' : ''} flagged as uncertain: {lowConfidence.map((f) => f.label).join(', ')} — please check before saving.
+                      </div>
+                    )}
+                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Extracted information (edit anything before saving):</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {EXTRACTED_FIELDS.map((f) => {
-                        const val = ext[f.key];
-                        if (val == null || val === '') return null;
+                      {FIELDS.map((f) => {
+                        const field = fields[f.key];
+                        const val = isEditing ? draft[f.key] : (field?.value ?? '');
+                        if (!isEditing && (field?.value == null || field?.value === '')) return null;
+                        const conf = field?.confidence;
+                        const original = field?.original_text;
+                        const changedByAi = original && original !== field?.value;
                         return (
-                          <div key={f.key} className="bg-slate-50 rounded-lg p-2">
-                            <p className="text-xs text-slate-500">{f.label}</p>
-                            <p className="text-sm text-slate-900 font-medium mt-0.5">{String(val)}</p>
+                          <div key={f.key} className={`rounded-lg p-2 ${conf === 'low' ? 'bg-rose-50' : conf === 'medium' ? 'bg-amber-50' : 'bg-slate-50'}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs text-slate-500">{f.label}</p>
+                              {conf && !isEditing && (
+                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full capitalize ${CONFIDENCE_STYLES[conf]}`}>{conf}</span>
+                              )}
+                            </div>
+                            {isEditing ? (
+                              <input
+                                type={f.type ?? 'text'}
+                                value={val}
+                                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                                className="mt-1 w-full px-2 py-1.5 rounded border border-slate-200 text-sm text-slate-900 focus:border-teal-500 outline-none"
+                              />
+                            ) : (
+                              <p className="text-sm text-slate-900 font-medium mt-0.5">{String(field?.value ?? '')}</p>
+                            )}
+                            {changedByAi && !isEditing && (
+                              <p className="text-[11px] text-slate-400 mt-0.5">Original: “{String(original)}” — AI suggested a correction</p>
+                            )}
                           </div>
                         );
                       })}
                     </div>
+
+                    {corrections.length > 0 && !isEditing && (
+                      <details className="bg-slate-50 rounded-lg p-3">
+                        <summary className="text-xs font-semibold text-slate-600 cursor-pointer">
+                          AI corrections applied ({corrections.length}) — review them
+                        </summary>
+                        <ul className="mt-2 space-y-1.5">
+                          {corrections.map((c, i) => (
+                            <li key={i} className="text-xs text-slate-600">
+                              <span className="font-semibold capitalize">{c.field.replace(/_/g, ' ')}:</span> “{c.original}” → “{c.suggested}”
+                              {c.reason ? <span className="text-slate-400"> ({c.reason})</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
                     {!scan.verified && (
                       <div className="flex gap-2 pt-1">
-                        <button onClick={() => handleVerify(scan)} disabled={verifyingId === scan.id}
-                          className="flex-1 py-2 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100 flex items-center justify-center gap-1.5">
-                          {verifyingId === scan.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                          Verify
-                        </button>
-                        {scan.customer_id && (
-                          <button onClick={() => handleSaveAsPolicy(scan)}
-                            className="flex-1 py-2 rounded-lg bg-[#0a1f44] text-white text-xs font-semibold hover:bg-[#0f2956]">
-                            Save as policy
-                          </button>
+                        {isEditing ? (
+                          <>
+                            <button onClick={() => saveEdits(scan)}
+                              className="flex-1 py-2 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 flex items-center justify-center gap-1.5">
+                              <Check className="w-3.5 h-3.5" /> Save edits
+                            </button>
+                            <button onClick={() => setEditingId(null)}
+                              className="flex-1 py-2 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50">
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button onClick={() => startEditing(scan)}
+                              className="flex-1 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 flex items-center justify-center gap-1.5">
+                              <Pencil className="w-3.5 h-3.5" /> Edit
+                            </button>
+                            <button onClick={() => handleVerify(scan)} disabled={verifyingId === scan.id}
+                              className="flex-1 py-2 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100 flex items-center justify-center gap-1.5">
+                              {verifyingId === scan.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                              Verify
+                            </button>
+                            <button onClick={() => findMatches(scan)}
+                              className="flex-1 py-2 rounded-lg bg-[#0a1f44] text-white text-xs font-semibold hover:bg-[#0f2956]">
+                              Save as policy
+                            </button>
+                          </>
                         )}
                       </div>
                     )}
@@ -317,6 +534,24 @@ export default function DocumentScanner() {
             );
           })}
         </div>
+      )}
+
+      {/* Customer matching dialog before save */}
+      {matching && (
+        <CustomerMatchDialog
+          matching={matching}
+          onClose={() => setMatching(null)}
+          onSaveToCustomer={(c) => {
+            const scan = scans.find((s) => s.id === matching.scanId);
+            if (scan) savePolicyToCustomer(scan, c);
+          }}
+          onLinkFirst={() => {
+            // no confident match: open picker to choose a customer manually
+            const scan = scans.find((s) => s.id === matching.scanId);
+            setMatching(null);
+            if (scan) { setPendingFile(null); startLinkAndSave(scan); }
+          }}
+        />
       )}
 
       {showPicker && pendingFile && (
@@ -334,6 +569,73 @@ export default function DocumentScanner() {
           </div>
         </>
       )}
+    </div>
+  );
+
+  // sets picker flow to attach a customer then save — reuses pendingFile picker UI
+  function startLinkAndSave(_scan: DocumentScan) {
+    // The picker flow above is upload-driven; for re-linking an existing scan the
+    // agent can Edit the scan and use Save as policy after linking in Customer page.
+    setError('No confident match found. Link the scan to a customer from the customer page, then save it as a policy there.');
+  }
+}
+
+function CustomerMatchDialog({ matching, onClose, onSaveToCustomer, onLinkFirst }: {
+  matching: { customerMatches: Customer[]; existingPolicy: boolean; name: string };
+  onClose: () => void;
+  onSaveToCustomer: (c: Customer | 'new') => void;
+  onLinkFirst: () => void;
+}) {
+  const certain = matching.customerMatches.length === 1;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl p-5 w-full max-w-md space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-sm font-bold text-slate-900">Match to customer before saving</h3>
+
+        {matching.existingPolicy && (
+          <div className="flex items-start gap-2 text-sm text-amber-700 bg-amber-50 rounded-lg p-3">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>A policy with this number already exists in your CRM. Saving again would create a duplicate — check the Policies page first.</span>
+          </div>
+        )}
+
+        {matching.customerMatches.length === 0 ? (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">No existing customer matches this document. You can create a new customer from the extracted name and mobile, or cancel and link it to an existing customer.</p>
+            <button
+              onClick={() => onSaveToCustomer('new')}
+              disabled={!matching.name}
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-teal-600 text-white font-semibold text-sm disabled:opacity-50"
+            >
+              <UserPlus className="w-4 h-4" /> Create new customer & save policy
+            </button>
+            <button onClick={onLinkFirst} className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm">
+              <UserCheck className="w-4 h-4" /> I'll link a customer myself
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-sm text-slate-600">
+              {certain ? 'One possible match found:' : `${matching.customerMatches.length} possible matches found — confirm the right one:`}
+            </p>
+            {matching.customerMatches.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => onSaveToCustomer(c)}
+                className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-teal-400 hover:bg-teal-50/50 transition-colors"
+              >
+                <p className="font-semibold text-slate-900 text-sm">{c.first_name} {c.last_name}</p>
+                <p className="text-xs text-slate-500">{c.phone}{c.city ? ` · ${c.city}` : ''}</p>
+              </button>
+            ))}
+            <button onClick={() => onSaveToCustomer('new')} className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm">
+              None of these — create new customer
+            </button>
+          </div>
+        )}
+
+        <button onClick={onClose} className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-600 font-semibold text-sm">Cancel</button>
+      </div>
     </div>
   );
 }

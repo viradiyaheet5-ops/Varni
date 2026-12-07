@@ -84,6 +84,87 @@ interface CrmStats {
   topInsurers: { insurer: string; count: number }[];
 }
 
+interface RenewalRowContext {
+  customer: string;
+  phone: string;
+  policy_number: string;
+  insurer: string;
+  policy_type: string;
+  premium: number | null;
+  renewal_due_date: string; // the CRM's Renewal Due Date (policies.expiry_date)
+  days_until: number;
+  hastak: string;
+  responsible_agent: string;
+}
+
+interface CommissionTotals {
+  expectedTotal: number;
+  receivedTotal: number;
+  pendingTotal: number;
+}
+
+// Renewal Due Date in this CRM lives in policies.expiry_date. Excel imports map
+// RENEWAL DATE onto it. All renewal questions must be answered from this field.
+async function gatherRenewalRows(agentId: string): Promise<{ dueThisMonth: RenewalRowContext[]; dueNextWeek: RenewalRowContext[]; overdue: RenewalRowContext[] }> {
+  const now = new Date();
+  const today = now.toISOString().split("T")[0];
+  const weekAhead = new Date(now.getTime() + 7 * 86400000).toISOString().split("T")[0];
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0];
+
+  const { data, error } = await supabase
+    .from("policies")
+    .select(`premium, expiry_date, policy_number, insurer, policy_type, details,` +
+      `customers(first_name, last_name, phone)`)
+    .eq("agent_id", agentId)
+    .eq("status", "active")
+    .not("expiry_date", "is", null)
+    .lte("expiry_date", monthEnd)
+    .order("expiry_date", { ascending: true })
+    .limit(200);
+  if (error) return { dueThisMonth: [], dueNextWeek: [], overdue: [] };
+
+  const map = (p: Record<string, unknown>): RenewalRowContext => {
+    const c = (p["customers"] ?? {}) as Record<string, unknown>;
+    const d = (p["details"] ?? {}) as Record<string, unknown>;
+    const due = String(p["expiry_date"]);
+    return {
+      customer: `${c["first_name"] ?? ""} ${c["last_name"] ?? ""}`.trim(),
+      phone: String(c["phone"] ?? ""),
+      policy_number: String(p["policy_number"]),
+      insurer: String(p["insurer"]),
+      policy_type: String(p["policy_type"]),
+      premium: (p["premium"] as number | null) ?? null,
+      renewal_due_date: due,
+      days_until: Math.ceil((new Date(due).getTime() - now.getTime()) / 86400000),
+      hastak: String(d["hastak"] ?? "Our Office"),
+      responsible_agent: String(d["responsible_agent"] ?? ""),
+    };
+  };
+
+  const rows = ((data ?? []) as unknown as Record<string, unknown>[]).map(map);
+  return {
+    dueThisMonth: rows.filter((r) => r.renewal_due_date >= today),
+    dueNextWeek: rows.filter((r) => r.renewal_due_date >= today && r.renewal_due_date <= weekAhead),
+    overdue: rows.filter((r) => r.renewal_due_date < today),
+  };
+}
+
+async function gatherCommissionTotals(agentId: string): Promise<CommissionTotals> {
+  const { data, error } = await supabase
+    .from("commissions")
+    .select("expected_amount, commission_amount, paid")
+    .eq("agent_id", agentId);
+  if (error) return { expectedTotal: 0, receivedTotal: 0, pendingTotal: 0 };
+  let expectedTotal = 0;
+  let receivedTotal = 0;
+  for (const c of (data ?? []) as { expected_amount: number | null; commission_amount: number | null; paid: boolean }[]) {
+    const amt = c.expected_amount ?? c.commission_amount ?? 0;
+    expectedTotal += amt;
+    if (c.paid) receivedTotal += amt;
+  }
+  return { expectedTotal, receivedTotal, pendingTotal: expectedTotal - receivedTotal };
+}
+
 async function gatherCrmStats(agentId: string): Promise<CrmStats> {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0];
@@ -202,32 +283,58 @@ Deno.serve(async (req: Request) => {
       }
 
       // Gather CRM stats scoped to this agent only
-      const stats = await gatherCrmStats(user.id);
+      const [stats, renewals, commissions] = await Promise.all([
+        gatherCrmStats(user.id),
+        gatherRenewalRows(user.id),
+        gatherCommissionTotals(user.id),
+      ]);
 
-      const systemContext = `You are the Varni Insurance CRM Business Assistant.
-Answer the agent's question based ONLY on the following CRM data for their account.
+      const renewalLines = (rows: RenewalRowContext[]) =>
+        rows.map((r) =>
+          `  - ${r.customer} (${r.phone}) | policy ${r.policy_number} | ${r.insurer} | ${r.policy_type} | premium Rs. ${(r.premium ?? 0).toLocaleString("en-IN")} | Renewal Due Date ${r.renewal_due_date} (${r.days_until < 0 ? `${Math.abs(r.days_until)} days OVERDUE` : `in ${r.days_until} days`}) | HASTAK: ${r.hastak}${r.responsible_agent ? ` | Agent: ${r.responsible_agent}` : ""}`
+        ).join("\n") || "  - none";
+
+      const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI).
+Answer the agent's question based ONLY on the CRM data below for their account.
 This data is scoped to the authenticated agent only - it already respects user permissions.
-Do not reference other agents' data. Do not fabricate numbers.
+Do not reference other agents' data. NEVER fabricate records, dates, premiums, commissions or counts - if the data below does not contain the answer, say so.
 
-CRM Data Summary (this agent's records only):
+VARNI TERMINOLOGY (always apply):
+- "Renewal Due Date" = the date the next renewal payment is due, stored per policy (policies.expiry_date). Excel column RENEWAL DATE maps to it. Answer every "due for renewal / overdue / next week / due in <month>" question from the Renewal Due Date lists below, not from guesswork.
+- "PAYOUT" means agent commission.
+- "TP" means Third Party coverage.
+- "CODE DETAILS" means the responsible insurance agent (stored on the policy details).
+- "HASTAK" blank means Our Office policy; filled means the policy was referred by that agent/friend.
+
+CRM Summary (this agent's records only):
 - Total customers: ${stats.totalCustomers}
 - Active policies: ${stats.activePolicies}
-- Policies expiring this month: ${stats.expiringThisMonth}
+- Policies due for renewal this month (by Renewal Due Date): ${stats.expiringThisMonth}
 - Overdue renewals: ${stats.overdueRenewals}
-- Total annual premium from active policies: Rs. ${stats.monthlyPremium.toLocaleString("en-IN")}
+- Total premium from active policies: Rs. ${stats.monthlyPremium.toLocaleString("en-IN")}
 - Policies by type: Life ${stats.policiesByType.life}, Health ${stats.policiesByType.health}, Motor ${stats.policiesByType.motor}, General ${stats.policiesByType.general}
 - Customers with multiple policies: ${stats.multiPolicyCustomers}
 - Pending follow-ups (due or overdue): ${stats.pendingFollowups}
 - Top insurers: ${stats.topInsurers.map((t) => `${t.insurer} (${t.count})`).join(", ") || "none"}
+- Commission: expected Rs. ${commissions.expectedTotal.toLocaleString("en-IN")}, received Rs. ${commissions.receivedTotal.toLocaleString("en-IN")}, pending Rs. ${commissions.pendingTotal.toLocaleString("en-IN")}
 
-Note: Commission and agent conversion data are not tracked in this CRM. If asked, explain that these features require commission tracking to be set up.
-Answer concisely and professionally. Use bullet points where helpful.`;
+Renewals DUE THIS MONTH (Renewal Due Date from today onward):
+${renewalLines(renewals.dueThisMonth)}
+
+Renewals DUE IN THE NEXT 7 DAYS:
+${renewalLines(renewals.dueNextWeek)}
+
+OVERDUE RENEWALS (Renewal Due Date already passed):
+${renewalLines(renewals.overdue)}
+
+When listing policies, quote the actual customer, policy number, insurer, premium and Renewal Due Date from the lists above. Answer concisely and professionally. Use bullet points where helpful.`;
 
       const { text, tokens } = await callGemini(question, systemContext);
 
       // Save query to audit log
       await supabase.from("ai_business_queries").insert({
-        agent_id: user.id, question, answer: text, data: { stats, tokensUsed: tokens } as unknown as Record<string, unknown>,
+        agent_id: user.id, question, answer: text,
+        data: { stats, commissions, renewalCounts: { dueThisMonth: renewals.dueThisMonth.length, dueNextWeek: renewals.dueNextWeek.length, overdue: renewals.overdue.length }, tokensUsed: tokens } as unknown as Record<string, unknown>,
       });
 
       await supabase.from("audit_logs").insert({
