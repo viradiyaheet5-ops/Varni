@@ -229,6 +229,13 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
   };
 
   const selectedRows = filtered.filter((c) => selectedIds.has(c.id));
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const customerSummary = {
+    total: customers.length,
+    active: customers.filter((customer) => customer.status === 'active').length,
+    leads: customers.filter((customer) => customer.status === 'lead').length,
+    newThisMonth: customers.filter((customer) => customer.created_at.slice(0, 7) === currentMonth).length,
+  };
 
   if (selected) {
     return <CustomerDetail customer={selected} onBack={() => setSelected(null)} onEdit={() => handleEdit(selected)} onDeleted={handleDeleted} />;
@@ -236,61 +243,91 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
 
   return (
     <div className="space-y-5">
-      {/* View toggle: active / trash */}
-      <div className="flex items-center justify-between gap-3">
+      {/* Page heading */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="w-1 h-8 rounded-full bg-[#d2aa58]" />
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#20332c]">Customer management</h1>
+              <p className="text-sm text-slate-500 mt-1">Manage your relationships, customer records and assigned portfolios.</p>
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={() => { setEditing(null); setShowForm(true); }}
+          className="hidden sm:inline-flex items-center justify-center gap-2 bg-[#145d49] hover:bg-[#0f4d3c] text-white font-semibold text-sm px-4 py-3 rounded-xl shadow-sm transition-all active:scale-[0.98]"
+        >
+          <Plus className="w-4 h-4" /> Add customer
+        </button>
+      </div>
+
+      {/* Live customer summary */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 sm:gap-3">
+        {[
+          { label: 'Total customers', value: customerSummary.total, tone: 'text-[#20332c]' },
+          { label: 'Active', value: customerSummary.active, tone: 'text-[#145d49]' },
+          { label: 'Leads', value: customerSummary.leads, tone: 'text-[#ad8231]' },
+          { label: 'New this month', value: customerSummary.newThisMonth, tone: 'text-[#2d6d8d]' },
+        ].map((summary) => (
+          <div key={summary.label} className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)]">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{summary.label}</p>
+            <p className={`text-2xl font-bold mt-3 ${summary.tone}`}>{loading ? '—' : summary.value.toLocaleString('en-IN')}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* View toggle and search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex gap-2">
           <button
             onClick={() => setView('active')}
-            className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors ${view === 'active' ? 'bg-teal-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${view === 'active' ? 'bg-[#145d49] text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
           >
             Customers
           </button>
           <button
             onClick={() => setView('trash')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition-colors ${view === 'trash' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${view === 'trash' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
           >
             <Trash2 className="w-3.5 h-3.5" /> Trash
           </button>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => exportSelectedOrFiltered('csv')} className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label="Export CSV" title="Export filtered or selected customers to CSV">
-            <Download className="w-4 h-4" />
+          <button onClick={() => exportSelectedOrFiltered('csv')} className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-semibold" title="Export filtered or selected customers to CSV">
+            <Download className="w-4 h-4" /> CSV
           </button>
-          <button onClick={() => exportSelectedOrFiltered('xlsx')} className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label="Export Excel" title="Export filtered or selected customers to Excel">
-            <Archive className="w-4 h-4" />
+          <button onClick={() => exportSelectedOrFiltered('xlsx')} className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-semibold" title="Export filtered or selected customers to Excel">
+            <Archive className="w-4 h-4" /> Excel
+          </button>
+          <button onClick={() => { setEditing(null); setShowForm(true); }} className="sm:hidden flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#145d49] text-white text-xs font-semibold">
+            <Plus className="w-4 h-4" /> Add
           </button>
         </div>
       </div>
 
-      {/* Search & Actions */}
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
           <input
             type="text"
             value={filters.search}
             onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-            placeholder="Search by name, phone, city, PAN..."
+            placeholder="Search name, mobile or customer ID"
             className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200 bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 outline-none text-slate-900 text-sm placeholder:text-slate-400"
           />
         </div>
         <button
           onClick={() => setShowFilters(!showFilters)}
-          className={`p-3 rounded-xl border transition-colors ${showFilters || hasActiveFilters ? 'bg-teal-50 border-teal-300 text-teal-600' : 'bg-white border-slate-200 text-slate-600'}`}
+          className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border transition-colors text-sm font-semibold ${showFilters || hasActiveFilters ? 'bg-teal-50 border-teal-300 text-teal-700' : 'bg-white border-slate-200 text-slate-600'}`}
         >
-          <SlidersHorizontal className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => { setEditing(null); setShowForm(true); }}
-          className="p-3 rounded-xl bg-teal-600 text-white hover:bg-teal-700 transition-colors lg:hidden"
-        >
-          <Plus className="w-5 h-5" />
+          <SlidersHorizontal className="w-4 h-4" /> Filters
         </button>
       </div>
 
       {/* Filters panel */}
       {showFilters && (
-        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.04)] p-4 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900">Filters</h3>
             <div className="flex items-center gap-3">
@@ -346,17 +383,12 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
         </div>
       )}
 
-      {/* Results count & Add button (desktop) */}
+      {/* Results count */}
       <div className="flex items-center justify-between">
         <p className="text-sm text-slate-500">
-          {loading ? 'Loading...' : `${filtered.length} customer${filtered.length !== 1 ? 's' : ''}`}
+          {loading ? 'Loading...' : `Showing ${filtered.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)} of ${filtered.length.toLocaleString('en-IN')} customers`}
         </p>
-        <button
-          onClick={() => { setEditing(null); setShowForm(true); }}
-          className="hidden lg:flex items-center gap-1.5 bg-teal-600 text-white font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-teal-700 transition-colors"
-        >
-          <Plus className="w-4 h-4" /> Add Customer
-        </button>
+        <span className="text-xs text-slate-400">Sorted by {sort.key === 'created' ? 'recently added' : sort.key}</span>
       </div>
 
       {error && (
@@ -437,36 +469,53 @@ export default function Customers({ preselectCustomer, onPreselectConsumed }: Cu
               </button>
             )}
           </div>
-          <div className="space-y-2.5">
+          <div className="hidden lg:block bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[#fbfcfb] border-b border-slate-100">
+                  <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="px-5 py-4 w-12"><SelectAllCheckbox checked={allPageSelected} indeterminate={somePageSelected} onChange={toggleSelectAll} /></th>
+                    <th className="px-3 py-4 font-semibold">Customer</th>
+                    <th className="px-3 py-4 font-semibold">Contact</th>
+                    <th className="px-3 py-4 font-semibold">Customer type</th>
+                    <th className="px-3 py-4 font-semibold">Location</th>
+                    <th className="px-3 py-4 font-semibold">Added</th>
+                    <th className="px-5 py-4 font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pageRows.map((customer) => {
+                    const fullName = `${customer.first_name} ${customer.last_name}`;
+                    return (
+                      <tr key={customer.id} onClick={() => setSelected(customer)} className={`cursor-pointer transition-colors hover:bg-[#f7fbf8] ${selectedIds.has(customer.id) ? 'bg-teal-50/40' : ''}`}>
+                        <td className="px-5 py-3.5" onClick={(event) => event.stopPropagation()}><RowCheckbox checked={selectedIds.has(customer.id)} onChange={() => toggleSelect(customer.id)} /></td>
+                        <td className="px-3 py-3.5"><div className="flex items-center gap-3 min-w-44"><div className={`w-9 h-9 rounded-full ${getAvatarColor(fullName)} text-white flex items-center justify-center text-xs font-bold flex-shrink-0`}>{customer.first_name.charAt(0)}{customer.last_name.charAt(0)}</div><div className="min-w-0"><p className="font-semibold text-slate-800 truncate">{fullName}</p><p className="text-[10px] text-slate-400">{customer.id.slice(0, 8).toUpperCase()}</p></div></div></td>
+                        <td className="px-3 py-3.5 text-xs text-slate-600 whitespace-nowrap">{customer.phone}</td>
+                        <td className="px-3 py-3.5 text-xs text-slate-600 capitalize">{customer.customer_type}</td>
+                        <td className="px-3 py-3.5 text-xs text-slate-600">{customer.city || '—'}{customer.state ? `, ${customer.state}` : ''}</td>
+                        <td className="px-3 py-3.5 text-xs text-slate-500 whitespace-nowrap">{formatDate(customer.created_at)}</td>
+                        <td className="px-5 py-3.5"><StatusBadge status={customer.status} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="lg:hidden space-y-2.5">
             {pageRows.map((customer) => {
               const fullName = `${customer.first_name} ${customer.last_name}`;
               return (
-                <div
-                  key={customer.id}
-                  onClick={() => setSelected(customer)}
-                  className={`w-full bg-white rounded-xl border p-4 hover:shadow-md transition-all flex items-center gap-4 text-left group cursor-pointer ${selectedIds.has(customer.id) ? 'border-teal-400 bg-teal-50/40' : 'border-slate-200 hover:border-slate-300'}`}
-                >
-                  <RowCheckbox checked={selectedIds.has(customer.id)} onChange={() => toggleSelect(customer.id)} />
-                  <div className={`w-12 h-12 rounded-full ${getAvatarColor(fullName)} text-white flex items-center justify-center text-sm font-bold flex-shrink-0`}>
-                    {customer.first_name.charAt(0)}{customer.last_name.charAt(0)}
-                  </div>
+                <div key={customer.id} onClick={() => setSelected(customer)} className={`w-full bg-white rounded-2xl border p-4 transition-all flex items-start gap-3 text-left group cursor-pointer ${selectedIds.has(customer.id) ? 'border-teal-400 bg-teal-50/40' : 'border-slate-100 shadow-[0_5px_16px_rgba(30,63,49,0.04)]'}`}>
+                  <div onClick={(event) => event.stopPropagation()}><RowCheckbox checked={selectedIds.has(customer.id)} onChange={() => toggleSelect(customer.id)} /></div>
+                  <div className={`w-11 h-11 rounded-full ${getAvatarColor(fullName)} text-white flex items-center justify-center text-sm font-bold flex-shrink-0`}>{customer.first_name.charAt(0)}{customer.last_name.charAt(0)}</div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="font-semibold text-slate-900 text-sm truncate">{fullName}</p>
-                      <StatusBadge status={customer.status} />
-                      {customer.archived && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-white uppercase tracking-wide">Archived</span>}
-                    </div>
-                    <p className="text-slate-500 text-xs truncate mt-0.5">
-                      {customer.phone}{customer.city && ` • ${customer.city}`}
-                    </p>
-                    <div className="flex items-center gap-2 mt-1.5">
-                      <span className="text-xs text-slate-400">Added {formatDate(customer.created_at)}</span>
-                      {customer.tags && customer.tags.length > 0 && (
-                        <span className="text-xs text-teal-600 font-medium">{customer.tags[0]}{customer.tags.length > 1 && ` +${customer.tags.length - 1}`}</span>
-                      )}
-                    </div>
+                    <div className="flex items-start justify-between gap-2"><p className="font-semibold text-slate-900 text-sm truncate">{fullName}</p><StatusBadge status={customer.status} /></div>
+                    <p className="text-slate-500 text-xs truncate mt-1">{customer.phone}{customer.city && ` · ${customer.city}`}</p>
+                    <div className="flex items-center gap-2 mt-2"><span className="text-[11px] text-slate-400 capitalize">{customer.customer_type}</span><span className="text-slate-200">·</span><span className="text-[11px] text-slate-400">Added {formatDate(customer.created_at)}</span></div>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-slate-400 flex-shrink-0" />
+                  <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-teal-600 flex-shrink-0 mt-1" />
                 </div>
               );
             })}
