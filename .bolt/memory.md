@@ -39,8 +39,9 @@
 - **No authorised RTO vehicle-data API connected** — classification uses document make/model via AI extraction plus user confirmation (explicit user requirement).
 - **Varni terminology (embedded in Blitz AI prompt):** Renewal Due Date distinct from Expiry/Start dates; PAYOUT = commission; TP = Third Party; CODE DETAILS = responsible agent; HASTAK blank = Our Office, filled = referred policy.
 - Blitz AI `gatherCrmContext` pulls real policy rows + commission totals; all queries agent-scoped; every answer audit-logged.
-- **Delete system (done, verified):** single customer/policy deletes are soft-deletes to Trash (recoverable), show real errors on failure, audit-logged with user/record/timestamp, refresh list immediately; deletion is real in DB (persists across refresh). Bulk "delete forever" uses new server-side functions that are atomic (all-or-nothing, prevents partial deletion on network failure), run as caller (SECURITY DEFINER avoided so RLS stays in force), respect RLS, and report true affected counts. Customer deletion handles linked policies/documents safely.
-- **Delete All:** separate server-side functions for Delete All Customers (removes customers + linked data) vs Delete All Policies (removes policies only, retains customers); supports all-records or current-filters scope; gated to Primary Manager via server-side role guard that raises before touching any row (verified: non-manager call rejected with "Only the Primary Manager can delete all policies"); re-running on removed rows is harmless.
+- **Delete system (done, verified):** single customer/policy deletes are soft-deletes to Trash (recoverable), show real errors on failure, audit-logged with user/record/timestamp, refresh list immediately; deletion is real in DB (persists across refresh). Bulk "delete forever" uses new server-side functions that are atomic (all-or-nothing), run as caller (SECURITY DEFINER avoided so RLS stays in force), respect RLS, and report true affected counts. Customer deletion handles linked policies/documents safely.
+- **Delete All:** separate server-side functions for Delete All Customers (removes customers + linked data) vs Delete All Policies (policies only, retains customers); supports all-records or current-filters scope; gated to Primary Manager via server-side role guard (verified rejecting non-managers); re-running on removed rows is harmless.
+- **Primary Manager role assigned:** user account `viradiyaheet@gmail.com` promoted to Primary Manager in DB (Dec 2025); Delete All links now visible for this account; role enforced server-side so other agents can't invoke even via direct DB calls. User advised to reload page so the app picks up the new role.
 - Inspection-only sessions: no changes/disconnections/migrations unless explicitly asked.
 - Sorting: Policies by customer name, Renewal Due Date, premium, commission, insurer, category, Agent, creation date; Customers by name, city, creation date. Rich filter set.
 - Migration engine/export fixed; test dates use days 13–24 (day-first); tests now 77/77; typecheck + production build succeed. Explicit vehicle-class hint takes priority over make/model keywords.
@@ -49,10 +50,10 @@
 
 - Live Gemini end-to-end verification pending user testing (sandbox can't reach AI service or expose keys/URLs).
 - Whether an authorised RTO vehicle-data provider will be connected later is open.
-- **No account currently has the Primary Manager role — Delete All is hidden for everyone until the user names which agent account to promote to manager.**
 - Browser-level full E2E of delete flows (UI clicks) pending user confirmation; database-level paths verified.
 - Minor hardening: `claims`, `import_jobs`, `import_mapping_templates` retain anonymous-role grants; RLS prevents exposure.
 - Whether other SECURITY DEFINER functions should follow the edge-function gatekeeper pattern is unconfirmed; new delete functions deliberately avoid SECURITY DEFINER.
 - Full RBAC role set beyond `manager` not yet enumerated.
 - No explicit color/typography direction beyond inferred teal accent and `.bolt/prompt` defaults.
 - Whether archived records need separate views/permissions beyond archive flag is undecided.
+- User has not yet confirmed the Delete All links appear post-reload after role promotion.
