@@ -286,11 +286,11 @@ export default function CommissionPage() {
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0">
                     <button onClick={() => { setEditing(r); setShowForm(true); }} title="Edit"
-                      className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                      className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button onClick={() => setConfirmDelete(r)} title="Delete"
-                      className="p-2 rounded-lg hover:bg-rose-50 text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                      className="p-2 rounded-lg hover:bg-rose-50 text-rose-500 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -370,11 +370,11 @@ function RatesManager({ rates, onChanged }: { rates: CommissionRate[]; onChanged
                 <p className="text-lg font-bold text-teal-700">{r.rate_percent}%</p>
                 <div className="flex items-center gap-1">
                   <button onClick={() => { setEditing(r); setShowForm(true); }} title="Edit"
-                    className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                    className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
                   <button onClick={() => setConfirmDelete(r)} title="Delete"
-                    className="p-2 rounded-lg hover:bg-rose-50 text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                    className="p-2 rounded-lg hover:bg-rose-50 text-rose-500 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>

@@ -315,7 +315,7 @@ export default function CustomerDetail({ customer, onBack, onEdit, onDeleted }: 
                           {member.dependent_status && <span className="text-teal-600 font-medium">• Dependent</span>}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                         <button
                           onClick={() => { setEditingFamily(member); setShowFamilyForm(true); }}
                           className="p-2 rounded-lg hover:bg-slate-200 text-slate-500"

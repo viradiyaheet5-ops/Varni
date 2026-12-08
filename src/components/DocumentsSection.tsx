@@ -209,7 +209,7 @@ export default function DocumentsSection({ customerId, documents, onChanged }: D
                         </button>
                         <button
                           onClick={() => setConfirmDelete(doc)}
-                          className="p-2 rounded-lg hover:bg-rose-100 text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="p-2 rounded-lg hover:bg-rose-100 text-rose-500 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

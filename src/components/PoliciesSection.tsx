@@ -118,7 +118,7 @@ export default function PoliciesSection({ customer, policies, onChanged }: Polic
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                <div className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity flex-shrink-0">
                   <button onClick={() => { setEditing(policy); setShowForm(true); }} className="p-2 rounded-lg hover:bg-slate-200 text-slate-500">
                     <Pencil className="w-4 h-4" />
                   </button>

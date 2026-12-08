@@ -77,7 +77,7 @@ export default function NomineesSection({ customerId, nominees, onChanged }: Nom
                 <span className="text-sm font-bold text-teal-600 flex items-center gap-0.5">
                   <Percent className="w-3.5 h-3.5" />{nominee.percentage}
                 </span>
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                   <button
                     onClick={() => { setEditing(nominee); setShowForm(true); }}
                     className="p-2 rounded-lg hover:bg-slate-200 text-slate-500"
