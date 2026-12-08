@@ -11,7 +11,7 @@ import { AiThinkingIndicator } from '@/components/Animated';
 import ChatShell from '@/components/chat/ChatShell';
 import ChatComposer from '@/components/chat/ChatComposer';
 import MessageBubble from '@/components/chat/MessageBubble';
-import type { AiAdvisorSession, AiAdvisorMessage, AiRecommendation, AiProposal, Customer } from '@/types';
+import type { AiAdvisorSession, AiAdvisorMessage, AiRecommendation, AiProposal, AiFeedback, Customer } from '@/types';
 
 interface AiAdvisorProps {
   preselectCustomer?: Customer | null;
@@ -33,6 +33,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
   const [showConfig, setShowConfig] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [generatingProposal, setGeneratingProposal] = useState(false);
+  const [lastCitations, setLastCitations] = useState<string[]>([]);
 
   const loadSessions = useCallback(async () => {
     setLoading(true);
@@ -92,7 +93,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
     const tempId = `temp-${Date.now()}`;
     setMessages((prev) => [...prev, { id: tempId, session_id: activeSession.id, agent_id: user!.id, role: 'user', content: userMsg, tokens_used: null, created_at: new Date().toISOString() }]);
 
-    const { data, error: err } = await callEdgeFunction<{ reply: string; tokensUsed: number }>('ai-advisor', {
+    const { data, error: err } = await callEdgeFunction<{ reply: string; tokensUsed: number; citations?: string[] }>('ai-advisor', {
       action: 'chat',
       sessionId: activeSession.id,
       message: userMsg,
@@ -103,6 +104,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setInput(userMsg);
     } else {
+      setLastCitations(data.citations ?? []);
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== tempId),
         { id: `user-${Date.now()}`, session_id: activeSession.id, agent_id: user!.id, role: 'user', content: userMsg, tokens_used: null, created_at: new Date().toISOString() },
@@ -110,6 +112,10 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
       ]);
     }
     setSending(false);
+  };
+
+  const sendFeedback = async (content: string, rating: AiFeedback['rating']) => {
+    await supabase.from('ai_feedback').insert({ agent: 'ai-advisor', question: activeSession?.title ?? '', answer: content, rating });
   };
 
   const handleCreateSession = async (data: {
@@ -333,7 +339,13 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
           ) : (
             messages.map((msg) =>
               msg.role === 'user' || msg.role === 'assistant' ? (
-                <MessageBubble key={msg.id} role={msg.role} content={msg.content} />
+                <MessageBubble
+                  key={msg.id}
+                  role={msg.role}
+                  content={msg.content}
+                  citations={msg.role === 'assistant' && msg.id === messages[messages.length - 1]?.id ? lastCitations : undefined}
+                  onFeedback={msg.role === 'assistant' ? (rating) => sendFeedback(msg.content, rating) : undefined}
+                />
               ) : null
             )
           )}

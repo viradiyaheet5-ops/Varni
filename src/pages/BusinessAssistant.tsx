@@ -10,7 +10,7 @@ import { AiThinkingIndicator } from '@/components/Animated';
 import ChatShell from '@/components/chat/ChatShell';
 import ChatComposer from '@/components/chat/ChatComposer';
 import MessageBubble from '@/components/chat/MessageBubble';
-import type { AiBusinessQuery } from '@/types';
+import type { AiBusinessQuery, AiFeedback } from '@/types';
 
 const SUGGESTED_QUESTIONS = [
   'How many policies expire this month?',
@@ -65,7 +65,7 @@ export default function BusinessAssistant() {
     setAsking(true);
     setError(null);
 
-    const { data, error: err } = await callEdgeFunction<{ answer: string; stats: Record<string, unknown> }>('ai-business-assistant', {
+    const { data, error: err } = await callEdgeFunction<{ answer: string; stats: Record<string, unknown>; citations?: string[] }>('ai-business-assistant', {
       action: 'ask',
       question: q,
     });
@@ -74,17 +74,26 @@ export default function BusinessAssistant() {
       setError(err ?? 'Could not get an answer.');
     } else {
       // Prepend new query
-      const newQuery: AiBusinessQuery = {
+      const newQuery: AiBusinessQuery & { citations?: string[] } = {
         id: `new-${Date.now()}`,
         agent_id: user!.id,
         question: q,
         answer: data.answer,
         data: null,
         created_at: new Date().toISOString(),
+        citations: data.citations ?? [],
       };
       setQueries((prev) => [newQuery, ...prev]);
     }
     setAsking(false);
+  };
+
+  const sendFeedback = async (
+    question: string,
+    answer: string,
+    rating: AiFeedback['rating'],
+  ) => {
+    await supabase.from('ai_feedback').insert({ agent: 'biz-ai', question, answer, rating });
   };
 
   const isConfigured = config?.GEMINI_API_KEY;
@@ -191,7 +200,12 @@ export default function BusinessAssistant() {
           <div key={q.id} className="space-y-1">
             <MessageBubble role="user" content={q.question} />
             {q.answer ? (
-              <MessageBubble role="assistant" content={q.answer} />
+              <MessageBubble
+                role="assistant"
+                content={q.answer}
+                citations={(q as AiBusinessQuery & { citations?: string[] }).citations}
+                onFeedback={(rating) => sendFeedback(q.question, q.answer, rating)}
+              />
             ) : (
               <div className="flex justify-start">
                 <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-md px-4 py-3 shadow-[0_2px_8px_rgba(30,63,49,0.06)]">

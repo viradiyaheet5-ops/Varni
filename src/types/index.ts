@@ -665,3 +665,56 @@ export interface Transaction {
   created_at: string;
   updated_at: string;
 }
+
+// ============ AI KNOWLEDGE BASE ============
+export interface KbArticle {
+  id: string;
+  agent_id: string | null;
+  title: string;
+  category: string;
+  tags: string[];
+  content: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KbCorrection {
+  id: string;
+  agent_id: string;
+  article_id: string;
+  previous_content: string;
+  new_content: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface KbTestQuestion {
+  id: string;
+  agent_id: string;
+  question: string;
+  expected_keywords: string[];
+  category: string;
+  created_at: string;
+}
+
+export interface KbTestRun {
+  id: string;
+  agent_id: string;
+  question_id: string | null;
+  question: string;
+  ai_answer: string;
+  passed: boolean;
+  created_at: string;
+}
+
+export interface AiFeedback {
+  id: string;
+  agent_id: string;
+  agent: string;
+  question: string;
+  answer: string;
+  rating: 'helpful' | 'not_helpful';
+  comment: string | null;
+  created_at: string;
+}

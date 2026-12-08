@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { ModalForm, inputClass } from '@/components/ModalForm';
+import ModalForm, { inputClass } from '@/components/ModalForm';
 import MarkdownMessage from '@/components/chat/MarkdownMessage';
 import { logAudit } from '@/lib/ai';
 import type { KbArticle, KbCorrection, KbTestQuestion, KbTestRun, AiFeedback } from '@/types';

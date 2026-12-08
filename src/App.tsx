@@ -21,6 +21,7 @@ import WhatsappCenter from '@/pages/WhatsappCenter';
 import RenewalAssistant from '@/pages/RenewalAssistant';
 import DocumentScanner from '@/pages/DocumentScanner';
 import BusinessAssistant from '@/pages/BusinessAssistant';
+import KnowledgeBase from '@/pages/KnowledgeBase';
 import ExcelMigration from '@/pages/ExcelMigration';
 import AuditLogs from '@/pages/AuditLogs';
 import type { NavKey } from '@/lib/navigation';
@@ -99,6 +100,8 @@ function AppContent() {
         return <ExcelMigration />;
       case 'audit-logs':
         return <AuditLogs />;
+      case 'knowledge-base':
+        return <KnowledgeBase />;
       default:
         return <Placeholder navKey={activeNav} />;
     }
