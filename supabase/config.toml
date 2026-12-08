@@ -14,3 +14,6 @@ verify_jwt = true
 
 [functions.security-audit]
 verify_jwt = true
+
+[functions.kb-ingestion]
+verify_jwt = true

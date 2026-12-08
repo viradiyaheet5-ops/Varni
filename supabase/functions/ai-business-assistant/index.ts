@@ -110,17 +110,6 @@ function knowledgeBlock(kb: { articles: KbArticle[] }): string {
 }
 
 interface KbProduct {
-  insurer: string;
-  product_name: string;
-  category: string;
-  product_type: string | null;
-  key_features: string[] | null;
-  exclusions: string[] | null;
-  waiting_periods: string[] | null;
-  eligibility: string | null;
-  commission_range: string | null;
-  notes: string | null;
-}
 
 // Multi-insurer product retrieval: keyword-score active product records against
 // the query. Used by the comparison engine — comparisons may only be built
@@ -429,6 +418,7 @@ Deno.serve(async (req: Request) => {
         ).join("\n") || "  - none";
 
       const kb = await retrieveKnowledge(question);
+      const sem = await retrieveSemanticChunks(question, user.id);
       const products = await retrieveProducts(question);
 
       // Needs analysis: if the question mentions a customer by UUID or the
@@ -466,6 +456,8 @@ EXPERT BEHAVIOUR (strict):
 - Explain complex terms simply. NEVER guarantee claim approval, returns or bonuses (IRDAI rules).
 - Recommend objectively — suitability first, never commission.
 ${knowledgeBlock(kb)}
+
+${semanticBlock(sem)}
 
 ${productsBlock(products)}${needsBlock}
 
@@ -511,7 +503,7 @@ When listing policies, quote the actual customer, policy number, insurer, premiu
         agent_id: user.id, module: "business-assistant", action: "ask", details: { question } as unknown as Record<string, unknown>,
       });
 
-      return new Response(JSON.stringify({ answer: text, stats, tokensUsed: tokens, citations: kb.titles }), {
+      return new Response(JSON.stringify({ answer: text, stats, tokensUsed: tokens, citations: [...kb.titles, ...sem.titles] }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

@@ -81,6 +81,53 @@ function knowledgeBlock(kb: { articles: KbArticle[] }): string {
   return `VERIFIED KNOWLEDGE (cite these article titles when you use their facts):\n${kb.articles.map((a) => `--- ${a.title} [category: ${a.category}] ---\n${a.content}`).join("\n\n")}`;
 }
 
+interface KbChunkMatch {
+  chunk_id: string;
+  content: string;
+  similarity: number;
+  doc_title: string;
+  doc_source_url: string | null;
+  doc_insurer: string | null;
+  doc_category: string;
+}
+
+// Semantic RAG over the approved ingestion library (pgvector). Runs alongside
+// the keyword-scored article retrieval — both sources feed the VERIFIED
+// KNOWLEDGE block. Returns an empty result on any failure so the agent
+// degrades gracefully to articles-only.
+async function retrieveSemanticChunks(query: string, agentId: string, limit = 4): Promise<{ matches: KbChunkMatch[]; titles: string[] }> {
+  try {
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) return { matches: [], titles: [] };
+    const embedUrl = `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent`;
+    const res = await fetch(`${embedUrl}?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "models/text-embedding-004", content: { parts: [{ text: query.slice(0, 8000) }] } }),
+    });
+    if (!res.ok) return { matches: [], titles: [] };
+    const data = await res.json();
+    const values = data.embedding?.values;
+    if (!Array.isArray(values)) return { matches: [], titles: [] };
+
+    const { data: matches, error } = await supabase.rpc("match_kb_chunks", {
+      query_embedding: values, match_count: limit, p_agent_id: agentId,
+    });
+    if (error || !matches) return { matches: [], titles: [] };
+    const typed = matches as KbChunkMatch[];
+    // relevance floor: below this the chunk is not on-topic
+    const relevant = typed.filter((m) => m.similarity >= 0.55);
+    return { matches: relevant, titles: relevant.map((m) => m.doc_title) };
+  } catch {
+    return { matches: [], titles: [] };
+  }
+}
+
+function semanticBlock(sem: { matches: KbChunkMatch[] }): string {
+  if (sem.matches.length === 0) return "";
+  return `VERIFIED SOURCE DOCUMENTS (cite these document titles when you use their facts; quote page/section when the chunk includes one):\n${sem.matches.map((m) => `--- "${m.doc_title}" [${m.doc_category}${m.doc_insurer ? ` / ${m.doc_insurer}` : ""}] (relevance ${(m.similarity * 100).toFixed(0)}%)\n${m.content}`).join("\n\n")}`;
+}
+
 interface GeminiPart { text: string }
 interface GeminiContent { role: string; parts: GeminiPart[] }
 interface GeminiResponse {
@@ -239,7 +286,8 @@ Return ONLY valid JSON (no markdown fences) with this exact shape:
 Base every point on the data above. Follow IRDAI guidelines: no guaranteed-return claims, categories only (no fabricated product names or premiums).`
 
       const kb = await retrieveKnowledge(prompt);
-      const { text, tokens } = await callGemini([{ role: "user", parts: [{ text: `${prompt}\n\n${knowledgeBlock(kb)}` }] }]);
+      const sem = await retrieveSemanticChunks(prompt, user.id);
+      const { text, tokens } = await callGemini([{ role: "user", parts: [{ text: `${prompt}\n\n${knowledgeBlock(kb)}\n\n${semanticBlock(sem)}` }] }]);
 
       let insights: unknown;
       try {
@@ -299,8 +347,10 @@ Base every point on the data above. Follow IRDAI guidelines: no guaranteed-retur
       const contextIntro = `Customer context: Age ${session.customer_age ?? "unknown"}, Income range ${session.income_range ?? "unknown"}, Occupation ${session.occupation ?? "unknown"}, Family: ${session.family_composition ?? "unknown"}, Requirements: ${session.requirements ?? "not specified"}.`;
 
       const kb = await retrieveKnowledge(message);
+      const sem = await retrieveSemanticChunks(message, user.id);
+      const semBlock = semanticBlock(sem);
       const geminiMsgs: GeminiContent[] = [
-        { role: "user", parts: [{ text: `${contextIntro}\n\n${knowledgeBlock(kb)}` }] },
+        { role: "user", parts: [{ text: `${contextIntro}\n\n${knowledgeBlock(kb)}${semBlock ? `\n\n${semBlock}` : ""}` }] },
         ...contextMsgs,
         { role: "user", parts: [{ text: message }] },
       ];
@@ -317,7 +367,7 @@ Base every point on the data above. Follow IRDAI guidelines: no guaranteed-retur
         session_id: sessionId, agent_id: user.id, role: "assistant", content: text, tokens_used: tokens,
       });
 
-      return new Response(JSON.stringify({ reply: text, tokensUsed: tokens, citations: kb.titles }), {
+      return new Response(JSON.stringify({ reply: text, tokensUsed: tokens, citations: [...kb.titles, ...sem.titles] }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
