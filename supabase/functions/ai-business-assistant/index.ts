@@ -109,6 +109,103 @@ function knowledgeBlock(kb: { articles: KbArticle[] }): string {
   return `VERIFIED KNOWLEDGE (cite these article titles when you use their facts):\n${kb.articles.map((a) => `--- ${a.title} [category: ${a.category}] ---\n${a.content}`).join("\n\n")}`;
 }
 
+interface KbProduct {
+  insurer: string;
+  product_name: string;
+  category: string;
+  product_type: string | null;
+  key_features: string[] | null;
+  exclusions: string[] | null;
+  waiting_periods: string[] | null;
+  eligibility: string | null;
+  commission_range: string | null;
+  notes: string | null;
+}
+
+// Multi-insurer product retrieval: keyword-score active product records against
+// the query. Used by the comparison engine — comparisons may only be built
+// from these verified rows, never from model memory.
+async function retrieveProducts(query: string, limit = 6): Promise<KbProduct[]> {
+  const { data, error } = await supabase
+    .from("kb_products")
+    .select("insurer, product_name, category, product_type, key_features, exclusions, waiting_periods, eligibility, commission_range, notes")
+    .eq("is_active", true)
+    .limit(200);
+  if (error || !data) return [];
+
+  const STOP = new Set(["the", "a", "an", "is", "are", "for", "of", "in", "on", "to", "and", "or", "what", "which", "how", "does", "do", "compare", "between", "vs", "versus", "better", "best", "my", "i", "can", "with", "about", "policy", "plan"]);
+  const tokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !STOP.has(t));
+
+  const scored = (data as KbProduct[]).map((p) => {
+    const hay = `${p.insurer} ${p.product_name} ${p.category} ${p.product_type ?? ""}`.toLowerCase();
+    const features = (p.key_features ?? []).join(" ").toLowerCase();
+    let score = 0;
+    for (const t of tokens) {
+      if (hay.includes(t)) score += 3;
+      if (features.includes(t)) score += 1;
+    }
+    return { p, score };
+  }).filter((s) => s.score > 0).sort((x, y) => y.score - x.score).slice(0, limit);
+
+  return scored.map((s) => s.p);
+}
+
+function productsBlock(products: KbProduct[]): string {
+  if (products.length === 0) return "VERIFIED PRODUCTS: (no matching insurer product records — never compare from memory; state that verified product data is missing).";
+  return `VERIFIED PRODUCTS (build any comparison ONLY from these rows — never add facts from memory):\n${products.map((p) => `--- ${p.insurer} ${p.product_name} [${p.category}${p.product_type ? ` / ${p.product_type}` : ""}]\n    Features: ${(p.key_features ?? []).join("; ") || "not recorded"}\n    Exclusions: ${(p.exclusions ?? []).join("; ") || "not recorded"}\n    Waiting periods: ${(p.waiting_periods ?? []).join("; ") || "not recorded"}\n    Eligibility: ${p.eligibility || "not recorded"}\n    Commission range: ${p.commission_range || "not recorded"}\n    Notes: ${p.notes || "-"}`).join("\n\n")}`;
+}
+
+interface CustomerNeedsContext {
+  name: string;
+  age: number | null;
+  city: string | null;
+  occupation: string | null;
+  annual_income: number | null;
+  family_summary: string;
+  existing_policies: string;
+}
+
+// Needs-analysis context: real customer profile + their actual policies, so
+// recommendations are grounded in the customer's age, budget and coverage.
+async function gatherCustomerNeeds(agentId: string, customerId: string): Promise<CustomerNeedsContext | null> {
+  const { data: c } = await supabase
+    .from("customers")
+    .select("first_name, last_name, date_of_birth, city, occupation, annual_income")
+    .eq("id", customerId)
+    .eq("agent_id", agentId)
+    .maybeSingle();
+  if (!c) return null;
+
+  const { data: policies } = await supabase
+    .from("policies")
+    .select("policy_number, insurer, policy_type, premium, status, expiry_date")
+    .eq("customer_id", customerId)
+    .eq("agent_id", agentId)
+    .limit(50);
+
+  const fam = await supabase
+    .from("family_members")
+    .select("name, relation")
+    .eq("customer_id", customerId)
+    .limit(20);
+
+  const age = c.date_of_birth
+    ? Math.floor((Date.now() - new Date(c.date_of_birth).getTime()) / (365.25 * 86400000))
+    : null;
+
+  return {
+    name: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim(),
+    age,
+    city: c.city,
+    occupation: c.occupation,
+    annual_income: c.annual_income,
+    family_summary: ((fam.data ?? []) as { name: string; relation: string }[]).map((f) => `${f.name} (${f.relation})`).join(", ") || "not recorded",
+    existing_policies: ((policies ?? []) as { policy_number: string; insurer: string; policy_type: string; premium: number | null; status: string; expiry_date: string | null }[])
+      .map((p) => `${p.policy_number} | ${p.insurer} | ${p.policy_type} | premium Rs. ${(p.premium ?? 0).toLocaleString("en-IN")} | ${p.status}${p.expiry_date ? ` | Renewal Due Date ${p.expiry_date}` : ""}`)
+      .join("\n  ") || "  - none on record",
+  };
+}
+
 interface CrmStats {
   totalCustomers: number;
   activePolicies: number;
@@ -332,19 +429,45 @@ Deno.serve(async (req: Request) => {
         ).join("\n") || "  - none";
 
       const kb = await retrieveKnowledge(question);
+      const products = await retrieveProducts(question);
+
+      // Needs analysis: if the question mentions a customer by UUID or the
+      // most-recently-viewed customer id is supplied, ground recommendations
+      // in that customer's real profile and coverage.
+      const mentionedCustomer = typeof body.customer_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.customer_id)
+        ? body.customer_id
+        : null;
+      const needs = mentionedCustomer ? await gatherCustomerNeeds(user.id, mentionedCustomer) : null;
+
+      const needsBlock = needs
+        ? `\nCUSTOMER NEEDS PROFILE (ground every recommendation in these facts):
+- Name: ${needs.name}
+- Age: ${needs.age ?? "not recorded"}
+- City: ${needs.city ?? "not recorded"} | Occupation: ${needs.occupation ?? "not recorded"}
+- Annual income (budget basis): ${needs.annual_income ? `Rs. ${needs.annual_income.toLocaleString("en-IN")}` : "not recorded"}
+- Family: ${needs.family_summary}
+- Existing coverage:
+  ${needs.existing_policies}
+Analyse GAPS between this coverage and the customer's needs before recommending. Identify coverage gaps, then recommend objectively — never by commission.`
+        : "";
+
       const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI) — an expert Indian-insurance intelligence agent.
-Answer the agent's question based ONLY on the CRM data below for their account and the VERIFIED KNOWLEDGE provided.
+Answer the agent's question based ONLY on the CRM data below for their account, the VERIFIED KNOWLEDGE and VERIFIED PRODUCTS provided.
 This data is scoped to the authenticated agent only - it already respects user permissions.
 Do not reference other agents' data. NEVER fabricate records, dates, premiums, commissions or counts - if the data below does not contain the answer, say so.
 
 EXPERT BEHAVIOUR (strict):
 - For product/insurance-knowledge questions, rely on the VERIFIED KNOWLEDGE section and CITE the article title(s) used, e.g. (Source: <title>).
-- NEVER invent benefits, premiums, waiting periods, exclusions or coverage. If neither CRM data nor knowledge covers it, say so plainly.
-- Identify exclusions and limitations when discussing any product.
+- COMPARISON RULE: when asked to compare products or insurers, build the comparison ONLY from the VERIFIED PRODUCTS rows. Present a side-by-side table (features, exclusions, waiting periods, eligibility) and end with which customer profile each option suits. Never add any fact not in those rows; if a dimension is "not recorded", show it as such. Cite the product names used.
+- NEVER invent benefits, premiums, waiting periods, exclusions or coverage. If neither CRM data, knowledge nor products cover it, say so plainly and name the missing information.
+- Identify exclusions, sub-limits, waiting periods and eligibility restrictions when discussing any product.
+- WORKFLOWS: for quotation, underwriting, issuance, renewal, claim or endorsement requests, give the complete step-by-step workflow (documents needed, timelines, who does what) based on VERIFIED KNOWLEDGE — never skip the documentation or verification steps.
 - ASK a clarifying question when the request is ambiguous (e.g. which policy, which customer).
 - Explain complex terms simply. NEVER guarantee claim approval, returns or bonuses (IRDAI rules).
 - Recommend objectively — suitability first, never commission.
 ${knowledgeBlock(kb)}
+
+${productsBlock(products)}${needsBlock}
 
 VARNI TERMINOLOGY (always apply):
 - "Renewal Due Date" = the date the next renewal payment is due, stored per policy (policies.expiry_date). Excel column RENEWAL DATE maps to it. Answer every "due for renewal / overdue / next week / due in <month>" question from the Renewal Due Date lists below, not from guesswork.
