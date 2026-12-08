@@ -155,6 +155,48 @@ function productsBlock(products: KbProduct[]): string {
   return `VERIFIED PRODUCTS (build any comparison ONLY from these rows — never add facts from memory):\n${products.map((p) => `--- ${p.insurer} ${p.product_name} [${p.category}${p.product_type ? ` / ${p.product_type}` : ""}]\n    Features: ${(p.key_features ?? []).join("; ") || "not recorded"}\n    Exclusions: ${(p.exclusions ?? []).join("; ") || "not recorded"}\n    Waiting periods: ${(p.waiting_periods ?? []).join("; ") || "not recorded"}\n    Eligibility: ${p.eligibility || "not recorded"}\n    Commission range: ${p.commission_range || "not recorded"}\n    Notes: ${p.notes || "-"}`).join("\n\n")}`;
 }
 
+interface KbChunkMatch {
+  chunk_content: string;
+  content: string;
+  similarity: number;
+  doc_title: string;
+  doc_category: string;
+  doc_insurer: string | null;
+}
+
+// Semantic retrieval over approved ingested documents via pgvector. Degrades
+// to empty on any failure so the agent still answers from CRM data + articles.
+async function retrieveSemanticChunks(query: string, agentId: string, limit = 4): Promise<{ matches: KbChunkMatch[]; titles: string[] }> {
+  try {
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) return { matches: [], titles: [] };
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "models/gemini-embedding-001", content: { parts: [{ text: query.slice(0, 8000) }] }, outputDimensionality: 768 }),
+    });
+    if (!res.ok) return { matches: [], titles: [] };
+    const data = await res.json();
+    const values = data.embedding?.values;
+    if (!Array.isArray(values)) return { matches: [], titles: [] };
+
+    const { data: matches, error } = await supabase.rpc("match_kb_chunks", {
+      query_embedding: values, match_count: limit, p_agent_id: agentId,
+    });
+    if (error || !matches) return { matches: [], titles: [] };
+    const typed = matches as KbChunkMatch[];
+    const relevant = typed.filter((m) => m.similarity >= 0.55);
+    return { matches: relevant, titles: relevant.map((m) => m.doc_title) };
+  } catch {
+    return { matches: [], titles: [] };
+  }
+}
+
+function semanticBlock(sem: { matches: KbChunkMatch[] }): string {
+  if (sem.matches.length === 0) return "";
+  return `VERIFIED SOURCE DOCUMENTS (cite these document titles when you use their facts; quote page/section when the chunk includes one):\n${sem.matches.map((m) => `--- "${m.doc_title}" [${m.doc_category}${m.doc_insurer ? ` / ${m.doc_insurer}` : ""}] (relevance ${(m.similarity * 100).toFixed(0)}%)\n${m.content ?? m.chunk_content}`).join("\n\n")}`;
+}
+
 interface CustomerNeedsContext {
   name: string;
   age: number | null;

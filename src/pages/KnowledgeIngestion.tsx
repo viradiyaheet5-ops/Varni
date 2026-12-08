@@ -319,6 +319,12 @@ export default function KnowledgeIngestion() {
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve & publish
                     </button>
                   )}
+                  {doc.status === 'pending_approval' && !doc.chunk_count && (
+                    <button onClick={() => retry(doc)} disabled={busy}
+                      className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-50 text-amber-700 text-xs font-semibold hover:bg-amber-100">
+                      <RefreshCw className="w-3.5 h-3.5" /> Re-index
+                    </button>
+                  )}
                   {doc.status === 'failed' && (
                     <button onClick={() => retry(doc)} disabled={busy}
                       className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-50 text-amber-700 text-xs font-semibold hover:bg-amber-100">
