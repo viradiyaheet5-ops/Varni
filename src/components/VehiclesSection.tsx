@@ -252,7 +252,7 @@ export function VehicleForm({ customerId, initial, onClose, onSaved }: {
             </select>
           </FormField>
         </div>
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <FormField label="Make">
             <input type="text" value={data.make ?? ''} onChange={(e) => update('make', e.target.value)} placeholder="e.g. Maruti" className={inputClass} />
           </FormField>

@@ -394,7 +394,7 @@ function ProductForm({ initial, onSave, onCancel }: {
             <label className={labelClass}>Riders & add-ons</label>
             <textarea value={form.riders_addons ?? ''} onChange={(e) => set('riders_addons', e.target.value || null)} rows={2} className={inputClass} />
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className={labelClass}>Claim settlement ratio</label>
               <input value={form.claim_settlement_ratio ?? ''} onChange={(e) => set('claim_settlement_ratio', e.target.value || null)} placeholder="e.g. 92.4%" className={inputClass} />

@@ -9,9 +9,9 @@
 - Blitz AI answers from actual row-level policy data with real commission totals.
 - Smart Vehicle Recognition (done): OCR + Indian registration normalisation, structural validation, duplicate check, motor classification, customer-linking confirm dialog.
 - PWA (done): installable, full icon set from Varni logo, service worker, standalone mode, notch-safe.
-- **Insurance Intelligence Agent upgrade (done):** all AI agents (AI Advisor, Blitz AI, Biz AI, Renewals AI) retrained as expert Indian-insurance agents with structured instructions across 8 domains (products/exclusions, premium/underwriting, claims, issuance/renewals/portability/endorsements, needs analysis, insurer comparison, commission/documentation, servicing). Shared knowledge base now backs every agent: before answering, agents retrieve relevant articles and cite "Sources: ..." under replies.
-- **Knowledge Base screen (done)** in AI & Automation menu with tabs: Articles (searchable/editable), Feedback (helpful ratings), Test questions (answer checked against expected keywords), History (corrections before/after + test results). Summary cards: test pass rate, helpful-answer %. 12 starter articles seeded live.
-- **Feedback loop:** every AI reply in AI Advisor and Biz AI has Helpful / Not helpful buttons feeding analytics.
+- Insurance Intelligence Agent upgrade (done): all AI agents (AI Advisor, Blitz AI, Biz AI, Renewals AI) retrained as expert Indian-insurance agents across 8 domains; shared knowledge base; agents cite "Sources: ..." under replies.
+- Knowledge Base screen (done): Articles, Feedback, Test questions, History tabs; summary cards (test pass rate, helpful-answer %); 12 starter articles seeded live.
+- Feedback loop: Helpful / Not helpful buttons on every AI reply in AI Advisor and Biz AI.
 
 ## Brand personality & voice
 
@@ -25,25 +25,27 @@
 - Recurring pattern: list/detail pages with date grouping, expandable panels, module-type filters (Audit Trail).
 - Varni logo on loading states, splash, auth header, PWA icons.
 - Mobile card layouts replace tables; ≥44px touch targets, full-width forms, press-compression feedback; desktop preserved.
+- **Responsive grid rule (new):** fixed multi-column rows (stat cards, form inputs like Make/Model/Variant, claim-ratio rows) stack on phones and only go 3-across on larger screens — no cramped columns with rupee amounts or text inputs.
+- **Action-visibility rule (new):** edit/delete buttons must be always visible on phones/tablets; hover-reveal is desktop-only (there is no hover on touch). Fixed across customer details (family, nominees, policies, vehicles, activities, documents), accounts, commissions.
 - Scanner verification UX: editable field grid with confidence badges (green/amber/red), warning banners, original → suggested corrections. Vehicle-match dialog with inline correction and confirm steps — never silently duplicates.
 - Bulk-management pattern: checkbox multi-select, selection-count action bar, typed confirmation ("DELETE ALL") for destructive actions, Trash tab with Restore / Delete forever.
 - Lists: instant client-side search, saved-filter chips, reset-all, pagination (25/page) with record count; "select all matching filters" spans all pages.
 - Offline: "You're offline — data will refresh when you reconnect" pill; no fake offline data.
-- Message bubbles extended with copy action, citation ("Sources: ...") display, and Helpful/Not-helpful feedback buttons.
+- Message bubbles: copy action, citation ("Sources: ...") display, Helpful/Not-helpful feedback buttons.
 
 ## Decisions, constraints & rationale
 
 - All forms write directly to the DB — no mock data. Browser storage only for splash-sound mute and saved filters.
-- Data model: `customers`, `policies` (`details` JSON), `vehicles`, `claims`/`claim_events`, `documents`, `document_scans`, family members, nominees, activities, renewals, commissions, transactions, communications, AI sessions, audit logs, profiles, `import_jobs`, `import_mapping_templates`, plus new knowledge-base/feedback/test/correction tables (live, confirmed).
+- Data model: `customers`, `policies` (`details` JSON), `vehicles`, `claims`/`claim_events`, `documents`, `document_scans`, family members, nominees, activities, renewals, commissions, transactions, communications, AI sessions, audit logs, profiles, `import_jobs`, `import_mapping_templates`, plus knowledge-base/feedback/test/correction tables (live, confirmed).
 - Documents → Storage bucket `customer-documents`; 1-hour signed URLs.
 - Auth: Supabase email/password; RLS on all tables, owner-scoped via `agent_id`; `profiles.role` (`manager` = Primary Manager; `viradiyaheet@gmail.com` promoted Dec 2025).
-- **Gemini integration:** one centralized model config defaulting to `gemini-3.5-flash-lite`, overridable via `GEMINI_MODEL`; `GEMINI_API_KEY` only in Edge Function secrets. Existing Gemini/Supabase integrations preserved through the agent upgrade.
+- Gemini integration: centralized model config defaulting to `gemini-3.5-flash-lite`, overridable via `GEMINI_MODEL`; `GEMINI_API_KEY` only in Edge Function secrets.
 - Scanner contract: per-field `{value, confidence, original_text}` + `corrections`; null when absent — never invent data. Save flow: duplicate check, confirm-or-create customer, refuses save without insurer + policy number.
 - No authorised RTO vehicle-data API connected — classification via AI extraction + user confirmation (explicit requirement).
-- **Varni terminology (embedded in all agent prompts):** Renewal Due Date ≠ Expiry/Start dates; PAYOUT = commission; TP = Third Party; CODE DETAILS = responsible agent; HASTAK = referring agent (blank = Our Office); one customer → multiple policies.
-- **AI agent rules (new):** retrieve verified knowledge before answering; cite sources; never invent benefits/premiums/coverage; surface exclusions/limitations; ask when info missing; never guarantee claim approval; recommend objectively, never by commission; respect CRM permissions; require approval before consequential actions.
+- Varni terminology (embedded in all agent prompts): Renewal Due Date ≠ Expiry/Start dates; PAYOUT = commission; TP = Third Party; CODE DETAILS = responsible agent; HASTAK = referring agent (blank = Our Office); one customer → multiple policies.
+- AI agent rules: retrieve verified knowledge before answering; cite sources; never invent benefits/premiums/coverage; surface exclusions/limitations; ask when info missing; never guarantee claim approval; recommend objectively, never by commission; respect CRM permissions; require approval before consequential actions.
 - Blitz AI `gatherCrmContext` pulls real policy rows + commission totals; agent-scoped; audit-logged.
-- **Delete system:** single deletes = ID-based soft-deletes to Trash, audit-logged. Bulk delete-forever uses server-side functions, atomic, RLS-respecting, true counts. Delete All functions all carry explicit `WHERE agent_id = auth.uid()` (fixed "DELETE requires WHERE" bug); separate customer vs policy functions; filtered deletion batches IDs of 500 via `.in('id', ids)`; Primary-Manager-only, typed "DELETE ALL" confirmation.
+- Delete system: single deletes = ID-based soft-deletes to Trash, audit-logged. Bulk delete-forever uses server-side functions, atomic, RLS-respecting, true counts. Delete All functions carry explicit `WHERE agent_id = auth.uid()` (fixed "DELETE requires WHERE" bug); separate customer vs policy functions; filtered deletion batches IDs of 500 via `.in('id', ids)`; Primary-Manager-only, typed "DELETE ALL" confirmation.
 - PWA/service-worker: caches app shell only; Supabase/API traffic always live, never cached; no offline DB.
 - Sorting: Policies by customer name, Renewal Due Date, premium, commission, insurer, category, agent, created; Customers by name, city, created. Rich filters.
 - Migration engine/export fixed; day-first dates (test days 13–24); tests 77/77; typecheck + production build pass.
@@ -54,5 +56,5 @@
 - User should test a product question in Biz AI to confirm citations/feedback end-to-end; not yet confirmed.
 - Authorised RTO vehicle-data provider connection still open.
 - User has not confirmed Delete All works end-to-end in browser after the WHERE-clause fix.
-- On-device visual QA at exact widths (320–1440px) still pending.
+- **On-device visual QA pending:** user should scroll customer details and accounts screens on a real phone to verify the new stacked layouts and always-visible edit/delete buttons (320–1440px widths).
 - Knowledge-base accuracy depends on user maintaining/correcting articles; test pass-rate baseline not yet established.

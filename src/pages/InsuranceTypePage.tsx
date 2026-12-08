@@ -106,7 +106,7 @@ export default function InsuranceTypePage({ policyType }: { policyType: PolicyTy
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="bg-white rounded-xl border border-slate-200 p-4 text-center">
           <p className="text-xs text-slate-500">Policies</p>
           <p className="text-lg font-bold text-slate-900">{stats.count}</p>
