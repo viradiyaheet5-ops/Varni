@@ -7,7 +7,7 @@ const corsHeaders = {
 };
 
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-const EMBED_MODEL = "text-embedding-004";
+const EMBED_MODEL = "gemini-embedding-001";
 const EMBED_URL = `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:embedContent`;
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const BUCKET = "kb-documents";
@@ -57,7 +57,7 @@ async function embedText(text: string): Promise<number[]> {
   const res = await fetch(`${EMBED_URL}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: `models/${EMBED_MODEL}`, content: { parts: [{ text: text.slice(0, 8000) }] } }),
+    body: JSON.stringify({ model: `models/${EMBED_MODEL}`, content: { parts: [{ text: text.slice(0, 8000) }] }, outputDimensionality: 768 }),
   });
   if (!res.ok) throw new Error(friendlyGeminiError(res.status, await res.text().catch(() => "")));
   const data = await res.json();
@@ -574,10 +574,10 @@ Deno.serve(async (req: Request) => {
     // ---- retry a failed document ----
     if (action === "retry") {
       const { documentId } = body as { documentId: string };
-      const { data: doc } = await supabase.from("kb_documents").select("id, storage_path, doc_type, status").eq("id", documentId).maybeSingle();
-      const d = doc as { id: string; storage_path: string; doc_type: string; status: string } | null;
+      const { data: doc } = await supabase.from("kb_documents").select("id, storage_path, doc_type, status, chunk_count").eq("id", documentId).maybeSingle();
+      const d = doc as { id: string; storage_path: string; doc_type: string; status: string; chunk_count: number } | null;
       if (!d) return new Response(JSON.stringify({ error: "Document not found." }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      if (d.status !== "failed") return new Response(JSON.stringify({ error: "Only failed documents can be retried." }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      if (d.status !== "failed" && !(d.status === "pending_approval" && !d.chunk_count)) return new Response(JSON.stringify({ error: "Only failed documents, or documents awaiting approval with no indexed chunks, can be reprocessed." }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
       await supabase.from("kb_document_chunks").delete().eq("document_id", documentId);
       const { data: fileData, error: dlErr } = await supabase.storage.from(BUCKET).download(d.storage_path);

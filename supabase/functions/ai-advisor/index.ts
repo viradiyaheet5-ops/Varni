@@ -99,11 +99,11 @@ async function retrieveSemanticChunks(query: string, agentId: string, limit = 4)
   try {
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) return { matches: [], titles: [] };
-    const embedUrl = `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent`;
+    const embedUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent`;
     const res = await fetch(`${embedUrl}?key=${apiKey}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "models/text-embedding-004", content: { parts: [{ text: query.slice(0, 8000) }] } }),
+      body: JSON.stringify({ model: "models/gemini-embedding-001", content: { parts: [{ text: query.slice(0, 8000) }] }, outputDimensionality: 768 }),
     });
     if (!res.ok) return { matches: [], titles: [] };
     const data = await res.json();
