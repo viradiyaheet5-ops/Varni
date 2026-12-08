@@ -399,11 +399,11 @@ export default function KnowledgeIngestion() {
   );
 }
 
-function SummaryCard({ label, value, icon }: { label: string; value: number; icon: typeof FileText }) {
+function SummaryCard({ label, value, icon: Icon }: { label: string; value: number; icon: typeof FileText }) {
   return (
     <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)]">
       <div className="flex items-center gap-2 mb-1">
-        <icon className="w-4 h-4 text-[#145d49]" />
+        <Icon className="w-4 h-4 text-[#145d49]" />
         <span className="text-xs text-slate-500">{label}</span>
       </div>
       <p className="text-xl font-bold text-[#20332c]">{value}</p>

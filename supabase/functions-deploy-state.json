@@ -3,15 +3,19 @@
   "functions": {
     "ai-advisor": {
       "hasChanged": false,
-      "hash": "d3261cfa5c368ba182c431118349a35f8aa8a3afdcfd07bdec996a87b61e4760"
+      "hash": "7490deb9158a8c3eae25a093b4dad4af3dd7990b1e84b408d3f66505bb40d7e0"
     },
     "ai-business-assistant": {
       "hasChanged": false,
-      "hash": "b752e532eb4eb8762fe640ff626be3f6c60829fe50d54eacdf67b6cb2dcbfcae"
+      "hash": "25cce3b90408727da50c1138db9b7c3dda3f9c7a26045ef9f332c20c5169b7b5"
     },
     "document-scanner": {
       "hasChanged": false,
       "hash": "b434cd42f4356618f4878cb3bfeb0404bc6aaa4adc232028c489e86819c88b80"
+    },
+    "kb-ingestion": {
+      "hasChanged": false,
+      "hash": "f00d1d082eae20eb2f3a8c04fbaf6373cf6d4a4ebb81a5e6abc9f0a31b96f7c8"
     },
     "security-audit": {
       "hasChanged": false,

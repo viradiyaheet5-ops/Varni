@@ -22,6 +22,7 @@ import RenewalAssistant from '@/pages/RenewalAssistant';
 import DocumentScanner from '@/pages/DocumentScanner';
 import BusinessAssistant from '@/pages/BusinessAssistant';
 import KnowledgeBase from '@/pages/KnowledgeBase';
+import KnowledgeIngestion from '@/pages/KnowledgeIngestion';
 import ExcelMigration from '@/pages/ExcelMigration';
 import AuditLogs from '@/pages/AuditLogs';
 import type { NavKey } from '@/lib/navigation';
@@ -102,6 +103,8 @@ function AppContent() {
         return <AuditLogs />;
       case 'knowledge-base':
         return <KnowledgeBase />;
+      case 'knowledge-ingestion':
+        return <KnowledgeIngestion />;
       default:
         return <Placeholder navKey={activeNav} />;
     }

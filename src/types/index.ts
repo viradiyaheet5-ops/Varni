@@ -743,3 +743,39 @@ export interface AiFeedback {
   comment: string | null;
   created_at: string;
 }
+
+// ============ KB INGESTION PIPELINE ============
+export interface KbDocument {
+  id: string;
+  agent_id: string | null;
+  title: string;
+  doc_type: 'pdf' | 'docx' | 'xlsx' | 'csv' | 'image' | 'url' | 'text';
+  source_url: string | null;
+  storage_path: string | null;
+  insurer: string | null;
+  product_name: string | null;
+  category: string;
+  subject: string | null;
+  publication_date: string | null;
+  effective_date: string | null;
+  valid_until: string | null;
+  version_label: string | null;
+  page_count: number | null;
+  content_hash: string | null;
+  status: 'uploaded' | 'processing' | 'extracted' | 'pending_approval' | 'approved' | 'failed' | 'superseded';
+  supersedes_id: string | null;
+  error_message: string | null;
+  chunk_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KbIngestionLog {
+  id: string;
+  document_id: string;
+  agent_id: string;
+  stage: string;
+  level: 'info' | 'warning' | 'error';
+  message: string;
+  created_at: string;
+}

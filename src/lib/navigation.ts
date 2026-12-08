@@ -21,6 +21,7 @@ import {
   FileSpreadsheet,
   History,
   BookOpen,
+  DatabaseZap,
 } from 'lucide-react';
 
 export type NavKey =
@@ -49,7 +50,8 @@ export type NavKey =
   | 'business-assistant'
   | 'excel-migration'
   | 'audit-logs'
-  | 'knowledge-base';
+  | 'knowledge-base'
+  | 'knowledge-ingestion';
 
 export type NavGroup = 'main' | 'insurance' | 'operations' | 'business' | 'ai';
 
@@ -88,6 +90,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: 'excel-migration', label: 'Excel Migration', shortLabel: 'Import', icon: FileSpreadsheet, group: 'business' },
   { key: 'audit-logs', label: 'Audit Trail', shortLabel: 'Audit', icon: History, group: 'business' },
   { key: 'knowledge-base', label: 'AI Knowledge Base', shortLabel: 'Knowledge', icon: BookOpen, group: 'ai' },
+  { key: 'knowledge-ingestion', label: 'Knowledge Ingestion', shortLabel: 'Ingestion', icon: DatabaseZap, group: 'ai' },
 ];
 
 // Items shown in the bottom mobile nav

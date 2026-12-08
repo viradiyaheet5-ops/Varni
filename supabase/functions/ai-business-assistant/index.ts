@@ -110,6 +110,17 @@ function knowledgeBlock(kb: { articles: KbArticle[] }): string {
 }
 
 interface KbProduct {
+  insurer: string;
+  product_name: string;
+  category: string;
+  product_type: string | null;
+  key_features: string[] | null;
+  exclusions: string[] | null;
+  waiting_periods: string[] | null;
+  eligibility: string | null;
+  commission_range: string | null;
+  notes: string | null;
+}
 
 // Multi-insurer product retrieval: keyword-score active product records against
 // the query. Used by the comparison engine — comparisons may only be built
