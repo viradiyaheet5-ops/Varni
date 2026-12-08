@@ -1,11 +1,15 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Bot, Send, X, Loader2, Settings, Check, AlertCircle,
+  Bot, X, Loader2, Settings, Check, AlertCircle,
   Sparkles, TrendingUp, Users, ShieldCheck, Clock,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { callEdgeFunction } from '@/lib/ai';
+import { AiThinkingIndicator } from '@/components/Animated';
+import ChatShell from '@/components/chat/ChatShell';
+import ChatComposer from '@/components/chat/ChatComposer';
+import MessageBubble from '@/components/chat/MessageBubble';
 import type { AiBusinessQuery } from '@/types';
 
 const SUGGESTED_QUESTIONS = [
@@ -27,7 +31,6 @@ export default function BusinessAssistant() {
   const [showConfig, setShowConfig] = useState(false);
   const [config, setConfig] = useState<Record<string, boolean> | null>(null);
   const [stats, setStats] = useState<{ customers: number; policies: number; renewals: number; followups: number } | null>(null);
-  const queriesEndRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,7 +57,6 @@ export default function BusinessAssistant() {
   }, []);
 
   useEffect(() => { load(); checkConfig(); }, [load, checkConfig]);
-  useEffect(() => { queriesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [queries]);
 
   const handleAsk = async (question?: string) => {
     const q = (question ?? input).trim();
@@ -86,62 +88,73 @@ export default function BusinessAssistant() {
   };
 
   const isConfigured = config?.GEMINI_API_KEY;
-  const recentQueries = [...queries].reverse();
+  // Oldest first so the chat reads top-to-bottom
+  const chatQueries = [...queries].reverse();
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#0a1f44] flex items-center justify-center flex-shrink-0">
-            <Bot className="w-5 h-5 text-amber-400" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">AI Business Assistant</h2>
-            <p className="text-sm text-slate-500">Ask questions about your CRM data</p>
-          </div>
-        </div>
-        <button onClick={() => setShowConfig(!showConfig)} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500">
-          <Settings className="w-5 h-5" />
-        </button>
-      </div>
-
-      {showConfig && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h3 className="font-bold text-slate-900 text-sm">Configuration</h3>
-          {config === null ? (
-            <p className="text-sm text-slate-500">Checking...</p>
-          ) : isConfigured ? (
-            <div className="flex items-center gap-2 text-sm text-emerald-700 bg-emerald-50 rounded-lg p-3">
-              <Check className="w-4 h-4" /> Gemini API key is configured. The assistant is ready.
-            </div>
-          ) : (
-            <div className="flex items-start gap-2 text-sm text-amber-700 bg-amber-50 rounded-lg p-3">
-              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">Gemini API key not configured</p>
-                <p className="mt-1">Add <code className="bg-amber-100 px-1 rounded">GEMINI_API_KEY</code> as an edge function secret.</p>
+    <ChatShell
+      scrollDeps={[queries, asking]}
+      header={
+        <div className="flex-shrink-0 bg-white border-b border-slate-200">
+          <div className="max-w-2xl mx-auto w-full px-3 sm:px-4 py-2.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#0a1f44] flex items-center justify-center flex-shrink-0">
+                  <Bot className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 text-sm truncate">AI Business Assistant</p>
+                  <p className="text-xs text-slate-500 truncate">Ask questions about your CRM data</p>
+                </div>
               </div>
+              <button onClick={() => setShowConfig(!showConfig)} aria-label="Configuration" className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 flex-shrink-0">
+                <Settings className="w-5 h-5" />
+              </button>
             </div>
-          )}
+
+            {showConfig && (
+              <div className="bg-slate-50 rounded-xl p-3 space-y-2">
+                <h3 className="font-bold text-slate-900 text-xs">Configuration</h3>
+                {config === null ? (
+                  <p className="text-xs text-slate-500">Checking...</p>
+                ) : isConfigured ? (
+                  <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2.5">
+                    <Check className="w-3.5 h-3.5" /> Gemini API key is configured. The assistant is ready.
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2 text-xs text-amber-700 bg-amber-50 rounded-lg p-2.5">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">Gemini API key not configured</p>
+                      <p className="mt-0.5">Add <code className="bg-amber-100 px-1 rounded">GEMINI_API_KEY</code> as an edge function secret.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-xs text-red-700 flex items-start justify-between gap-2">
+                <span>{error}</span>
+                <button onClick={() => setError(null)} aria-label="Dismiss error"><X className="w-4 h-4" /></button>
+              </div>
+            )}
+          </div>
         </div>
-      )}
-
-      {/* Privacy notice */}
-      <div className="bg-[#0a1f44]/5 border border-[#0a1f44]/10 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2">
-        <ShieldCheck className="w-4 h-4 text-[#0a1f44] flex-shrink-0 mt-0.5" />
-        <p>Answers are generated from your CRM records only. The assistant cannot access other agents' data. All queries are logged for audit.</p>
-      </div>
-
-      {error && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700 flex items-start justify-between gap-3">
-          <span>{error}</span>
-          <button onClick={() => setError(null)} className="text-red-500 hover:text-red-700"><X className="w-4 h-4" /></button>
-        </div>
-      )}
-
-      {/* Quick stats */}
+      }
+      composer={
+        <ChatComposer
+          value={input}
+          onChange={setInput}
+          onSend={() => handleAsk()}
+          sending={asking}
+          disabled={!isConfigured}
+          placeholder="Ask about your CRM data..."
+        />
+      }
+    >
       {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <MiniStat label="Customers" value={stats.customers} icon={Users} />
           <MiniStat label="Active policies" value={stats.policies} icon={ShieldCheck} />
           <MiniStat label="Overdue renewals" value={stats.renewals} icon={TrendingUp} />
@@ -149,13 +162,22 @@ export default function BusinessAssistant() {
         </div>
       )}
 
-      {/* Suggested questions */}
-      {queries.length === 0 && !loading && (
+      <p className="text-[11px] text-slate-500 flex items-start gap-1.5 px-1">
+        <ShieldCheck className="w-3.5 h-3.5 text-[#0a1f44] flex-shrink-0 mt-0.5" />
+        Answers are generated from your CRM records only. The assistant cannot access other agents' data. All queries are logged for audit.
+      </p>
+
+      {loading ? (
+        <div className="py-10 text-center">
+          <div className="w-10 h-10 border-4 border-amber-200 border-t-amber-500 rounded-full animate-spin mx-auto" />
+          <p className="text-slate-400 text-sm mt-3">Loading...</p>
+        </div>
+      ) : chatQueries.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
           <p className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-500" /> Try asking:
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             {SUGGESTED_QUESTIONS.map((q) => (
               <button key={q} onClick={() => handleAsk(q)} disabled={asking || !isConfigured}
                 className="text-left px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-700 hover:border-[#0a1f44] hover:bg-slate-50 disabled:opacity-50 transition-colors">
@@ -164,49 +186,34 @@ export default function BusinessAssistant() {
             ))}
           </div>
         </div>
-      )}
-
-      {/* Query history */}
-      {!loading && recentQueries.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          <div className="p-4 border-b border-slate-100">
-            <h3 className="font-bold text-slate-900 text-sm">Recent Questions</h3>
-          </div>
-          <div className="max-h-[min(50dvh,400px)] overflow-y-auto divide-y divide-slate-50">
-            {recentQueries.map((q) => (
-              <div key={q.id} className="p-4 space-y-2">
-                <div className="flex items-start gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#0a1f44] flex items-center justify-center flex-shrink-0">
-                    <Bot className="w-3.5 h-3.5 text-amber-400" />
-                  </div>
-                  <p className="text-sm font-semibold text-slate-900">{q.question}</p>
-                </div>
-                <div className="ml-9 bg-slate-50 rounded-xl p-3">
-                  <p className="text-sm text-slate-700 whitespace-pre-wrap">{q.answer}</p>
+      ) : (
+        chatQueries.map((q) => (
+          <div key={q.id} className="space-y-1">
+            <MessageBubble role="user" content={q.question} />
+            {q.answer ? (
+              <MessageBubble role="assistant" content={q.answer} />
+            ) : (
+              <div className="flex justify-start">
+                <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-md px-4 py-3 shadow-[0_2px_8px_rgba(30,63,49,0.06)]">
+                  <AiThinkingIndicator />
                 </div>
               </div>
-            ))}
-            <div ref={queriesEndRef} />
+            )}
+          </div>
+        ))
+      )}
+
+      {asking && (
+        <div className="space-y-1">
+          {input ? <MessageBubble role="user" content={input} /> : null}
+          <div className="flex justify-start">
+            <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-md px-4 py-3 shadow-[0_2px_8px_rgba(30,63,49,0.06)]">
+              <AiThinkingIndicator />
+            </div>
           </div>
         </div>
       )}
-
-      {/* Input */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 flex gap-2 sticky bottom-20 lg:bottom-3 z-20">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleAsk()}
-          placeholder="Ask about your CRM data..."
-          className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 focus:border-[#0a1f44] outline-none text-sm text-slate-900"
-          disabled={asking}
-        />
-        <button onClick={() => handleAsk()} disabled={asking || !input.trim()}
-          className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#0a1f44] text-white hover:bg-[#0f2956] disabled:opacity-50 flex-shrink-0">
-          {asking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-        </button>
-      </div>
-    </div>
+    </ChatShell>
   );
 }
 

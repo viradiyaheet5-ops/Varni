@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Sparkles, Send, Plus, MessageCircle, X, User, Check, Trash2,
+  Sparkles, Plus, MessageCircle, X, Check, Trash2,
   FileText, Download, AlertCircle, Loader2, ChevronDown, Settings,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -8,6 +8,9 @@ import { callEdgeFunction, logAudit } from '@/lib/ai';
 import { useAuth } from '@/context/AuthContext';
 import CustomerPicker from '@/components/CustomerPicker';
 import { AiThinkingIndicator } from '@/components/Animated';
+import ChatShell from '@/components/chat/ChatShell';
+import ChatComposer from '@/components/chat/ChatComposer';
+import MessageBubble from '@/components/chat/MessageBubble';
 import type { AiAdvisorSession, AiAdvisorMessage, AiRecommendation, AiProposal, Customer } from '@/types';
 
 interface AiAdvisorProps {
@@ -30,7 +33,6 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
   const [showConfig, setShowConfig] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [generatingProposal, setGeneratingProposal] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const loadSessions = useCallback(async () => {
     setLoading(true);
@@ -78,10 +80,6 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
     setRecommendations((recRes.data ?? []) as AiRecommendation[]);
     setProposals((propRes.data ?? []) as AiProposal[]);
   }, []);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
 
   const handleSend = async () => {
     if (!input.trim() || !activeSession || sending) return;
@@ -294,77 +292,62 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
           </div>
         )
       ) : (
-        /* Active session */
-        <div className="space-y-4">
-          {/* Session header */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center justify-between gap-3">
-            <button onClick={() => setActiveSession(null)} className="text-sm font-semibold text-[#0a1f44] hover:underline flex items-center gap-1">
-              <ChevronDown className="w-4 h-4 rotate-90" /> Back
-            </button>
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold text-slate-900 text-sm truncate">{activeSession.title}</p>
-              <p className="text-xs text-slate-500">
-                {activeSession.customer_age && `Age ${activeSession.customer_age} · `}
-                {activeSession.income_range && `${activeSession.income_range} · `}
-                {activeSession.occupation ?? ''}
-              </p>
-            </div>
-            <button onClick={() => handleDeleteSession(activeSession)} className="p-2 rounded-lg hover:bg-rose-50 text-rose-500">
-              <Trash2 className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Chat */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="h-[min(60dvh,480px)] overflow-y-auto p-4 space-y-3">
-              {messages.length === 0 ? (
-                <div className="text-center py-8">
-                  <MessageCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                  <p className="text-sm text-slate-500">Ask the AI advisor about insurance coverage, gaps, or recommendations.</p>
+        /* Active session — full-height chat surface */
+        <ChatShell
+          scrollDeps={[messages, sending]}
+          header={
+            <div className="flex-shrink-0 border-b border-slate-200 bg-white">
+              <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-3">
+                <button onClick={() => setActiveSession(null)} className="text-sm font-semibold text-[#0a1f44] hover:underline flex items-center gap-1 flex-shrink-0 min-h-[44px]">
+                  <ChevronDown className="w-4 h-4 rotate-90" /> Back
+                </button>
+                <div className="min-w-0 flex-1 text-center">
+                  <p className="font-semibold text-slate-900 text-sm truncate">{activeSession.title}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {activeSession.customer_age && `Age ${activeSession.customer_age} · `}
+                    {activeSession.income_range && `${activeSession.income_range} · `}
+                    {activeSession.occupation ?? ''}
+                  </p>
                 </div>
-              ) : (
-                messages.map((msg) => (
-                  <div key={msg.id} className={`flex animate-page-enter ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
-                      msg.role === 'user'
-                        ? 'bg-[#0a1f44] text-white'
-                        : 'bg-slate-100 text-slate-800'
-                    }`}>
-                      {msg.content}
-                    </div>
-                  </div>
-                ))
-              )}
-              {sending && (
-                <div className="flex justify-start">
-                  <div className="bg-slate-100 rounded-2xl px-4 py-3">
-                    <AiThinkingIndicator />
-                  </div>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
+                <button onClick={() => handleDeleteSession(activeSession)} aria-label="Delete consultation" className="p-2 rounded-lg hover:bg-rose-50 text-rose-500 flex-shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-
-            {/* Input */}
-            <div className="border-t border-slate-100 p-3 flex gap-2 sticky bottom-0 bg-white pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              <input
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                placeholder="Ask about coverage gaps, recommendations..."
-                className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 focus:border-[#0a1f44] focus:ring-2 focus:ring-amber-400/20 outline-none text-sm text-slate-900"
-                disabled={sending}
-              />
-              <button onClick={handleSend} disabled={sending || !input.trim()}
-                className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#0a1f44] text-white hover:bg-[#0f2956] disabled:opacity-50 flex-shrink-0">
-                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </button>
+          }
+          composer={
+            <ChatComposer
+              value={input}
+              onChange={setInput}
+              onSend={handleSend}
+              sending={sending}
+              placeholder="Ask about coverage gaps, recommendations..."
+            />
+          }
+        >
+          {messages.length === 0 && !sending ? (
+            <div className="text-center py-10">
+              <MessageCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+              <p className="text-sm text-slate-500">Ask the AI advisor about insurance coverage, gaps, or recommendations.</p>
             </div>
-          </div>
+          ) : (
+            messages.map((msg) =>
+              msg.role === 'user' || msg.role === 'assistant' ? (
+                <MessageBubble key={msg.id} role={msg.role} content={msg.content} />
+              ) : null
+            )
+          )}
+          {sending && (
+            <div className="flex justify-start">
+              <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-md px-4 py-3 shadow-[0_2px_8px_rgba(30,63,49,0.06)]">
+                <AiThinkingIndicator />
+              </div>
+            </div>
+          )}
 
           {/* Recommendations */}
           {recommendations.length > 0 && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 mt-4">
               <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                 <Check className="w-4 h-4 text-amber-500" /> Recommendations
                 <span className="text-xs font-normal text-slate-400">(Agent approval required)</span>
@@ -403,7 +386,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
           )}
 
           {/* Proposals */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 mt-3 mb-2">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                 <FileText className="w-4 h-4 text-amber-500" /> Proposals
@@ -431,7 +414,7 @@ export default function AiAdvisor({ preselectCustomer, onPreselectConsumed }: Ai
               ))
             )}
           </div>
-        </div>
+        </ChatShell>
       )}
 
       {/* New session modal */}
