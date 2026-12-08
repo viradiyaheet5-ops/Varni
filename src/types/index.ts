@@ -675,6 +675,27 @@ export interface KbArticle {
   tags: string[];
   content: string;
   is_active: boolean;
+  version: number;
+  effective_from: string | null;
+  valid_until: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KbProduct {
+  id: string;
+  agent_id: string | null;
+  insurer: string;
+  product_name: string;
+  category: string;
+  product_type: string | null;
+  key_features: string[];
+  exclusions: string[];
+  waiting_periods: string[];
+  eligibility: string | null;
+  commission_range: string | null;
+  notes: string | null;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -691,7 +712,7 @@ export interface KbCorrection {
 
 export interface KbTestQuestion {
   id: string;
-  agent_id: string;
+  agent_id: string | null;
   question: string;
   expected_keywords: string[];
   category: string;
@@ -705,6 +726,10 @@ export interface KbTestRun {
   question: string;
   ai_answer: string;
   passed: boolean;
+  accuracy_score: number | null;
+  citation_score: number | null;
+  completeness_score: number | null;
+  hallucination_risk: number | null;
   created_at: string;
 }
 

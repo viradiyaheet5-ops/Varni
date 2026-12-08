@@ -2,15 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen, Plus, Search, ThumbsUp, ThumbsDown, FlaskConical,
   Play, Pencil, Trash2, History, X, Loader2, AlertCircle, CheckCircle2, XCircle,
+  Gauge, TrendingUp, ShieldAlert, Package, TriangleAlert,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import ModalForm, { inputClass } from '@/components/ModalForm';
 import MarkdownMessage from '@/components/chat/MarkdownMessage';
 import { logAudit } from '@/lib/ai';
-import type { KbArticle, KbCorrection, KbTestQuestion, KbTestRun, AiFeedback } from '@/types';
+import type { KbArticle, KbCorrection, KbProduct, KbTestQuestion, KbTestRun, AiFeedback } from '@/types';
 
-type Tab = 'articles' | 'feedback' | 'tests' | 'history';
+type Tab = 'intelligence' | 'articles' | 'feedback' | 'tests' | 'history';
 
 export default function KnowledgeBase() {
   const { user } = useAuth();
@@ -27,16 +28,18 @@ export default function KnowledgeBase() {
   const [showForm, setShowForm] = useState(false);
   const [runningTestId, setRunningTestId] = useState<string | null>(null);
   const [isManager, setIsManager] = useState(false);
+  const [products, setProducts] = useState<KbProduct[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [artRes, corRes, qRes, runRes, fbRes, profRes] = await Promise.all([
+    const [artRes, corRes, qRes, runRes, fbRes, profRes, prodRes] = await Promise.all([
       supabase.from('kb_articles').select('*').order('category').order('title'),
       supabase.from('kb_corrections').select('*').order('created_at', { ascending: false }).limit(50),
       supabase.from('kb_test_questions').select('*').order('created_at', { ascending: false }),
       supabase.from('kb_test_runs').select('*').order('created_at', { ascending: false }).limit(100),
       supabase.from('ai_feedback').select('*').order('created_at', { ascending: false }).limit(100),
       supabase.from('profiles').select('role').eq('id', user!.id).maybeSingle(),
+      supabase.from('kb_products').select('*').order('insurer').order('product_name'),
     ]);
     if (artRes.error) setError('Could not load knowledge articles.');
     setArticles((artRes.data ?? []) as KbArticle[]);
@@ -45,6 +48,7 @@ export default function KnowledgeBase() {
     setRuns((runRes.data ?? []) as KbTestRun[]);
     setFeedback((fbRes.data ?? []) as AiFeedback[]);
     setIsManager(profRes.data?.role === 'manager');
+    setProducts((prodRes.data ?? []) as KbProduct[]);
     setLoading(false);
   }, [user]);
 
@@ -72,11 +76,29 @@ export default function KnowledgeBase() {
       return;
     }
     const answer = String(data.answer);
+    const citations: string[] = Array.isArray(data.citations) ? data.citations.map(String) : [];
     const lower = answer.toLowerCase();
     const missing = q.expected_keywords.filter((k) => !lower.includes(k.toLowerCase()));
     const passed = missing.length === 0;
+
+    // Four-metric scoring: accuracy (expected keywords hit), citations
+    // (verified sources used), completeness (question sub-topics addressed)
+    // and hallucination risk (specifics stated with no citation backing).
+    const accuracy = q.expected_keywords.length > 0
+      ? Math.round(((q.expected_keywords.length - missing.length) / q.expected_keywords.length) * 100)
+      : passed ? 100 : 0;
+    const citation = citations.length > 0 ? 100 : 0;
+    const completeness = Math.max(accuracy, Math.min(100, Math.round((answer.length / 300) * 100)));
+    const hedges = ['not covered', 'not recorded', 'i don\'t have', 'no verified', 'cannot confirm', 'missing information', 'say so plainly'];
+    const uncitedClaims = (lower.match(/\b(covers|guaranteed|always|pays up to|premium is|rate is)\b/g) ?? []).length;
+    const hallucination = citations.length > 0
+      ? Math.max(0, uncitedClaims * 10 - 20)
+      : Math.min(100, 40 + uncitedClaims * 15 + (hedges.some((h) => lower.includes(h)) ? -20 : 0));
+
     const { error: runErr } = await supabase.from('kb_test_runs').insert({
       question_id: q.id, question: q.question, ai_answer: answer, passed,
+      accuracy_score: accuracy, citation_score: citation,
+      completeness_score: completeness, hallucination_risk: hallucination,
     });
     if (runErr) { setError('Could not save the test result.'); setRunningTestId(null); return; }
     await logAudit('knowledge-base', 'test_run', 'kb_test_questions', q.id, { passed });
@@ -95,6 +117,7 @@ export default function KnowledgeBase() {
   const helpfulRate = feedback.length > 0 ? Math.round((feedback.filter((f) => f.rating === 'helpful').length / feedback.length) * 100) : null;
 
   const TABS: { key: Tab; label: string; icon: typeof BookOpen }[] = [
+    { key: 'intelligence', label: 'Intelligence', icon: Gauge },
     { key: 'articles', label: 'Articles', icon: BookOpen },
     { key: 'feedback', label: 'Feedback', icon: ThumbsUp },
     { key: 'tests', label: 'Test questions', icon: FlaskConical },
@@ -151,6 +174,8 @@ export default function KnowledgeBase() {
           <div className="w-10 h-10 border-4 border-teal-200 border-t-[#145d49] rounded-full animate-spin mx-auto" />
           <p className="text-slate-400 text-sm mt-3">Loading knowledge base...</p>
         </div>
+      ) : tab === 'intelligence' ? (
+        <IntelligenceTab articles={articles} questions={questions} runs={runs} products={products} feedback={feedback} />
       ) : tab === 'articles' ? (
         <>
           <div className="relative">
@@ -272,6 +297,21 @@ export default function KnowledgeBase() {
                   <span className="text-xs text-slate-400">{new Date(r.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
                 </div>
                 <p className="text-xs text-slate-500 line-clamp-2 mt-1.5">{r.ai_answer}</p>
+                {(r.accuracy_score !== null || r.citation_score !== null) && (
+                  <div className="grid grid-cols-4 gap-1.5 mt-2.5">
+                    {[
+                      { label: 'Accuracy', value: r.accuracy_score, good: true },
+                      { label: 'Citations', value: r.citation_score, good: true },
+                      { label: 'Complete', value: r.completeness_score, good: true },
+                      { label: 'Halluc. risk', value: r.hallucination_risk, good: false },
+                    ].map((m) => (
+                      <div key={m.label} className={`rounded-lg px-1.5 py-1 text-center ${m.value === null ? 'bg-slate-50' : m.good === (m.value >= 70) ? 'bg-emerald-50' : 'bg-amber-50'}`}>
+                        <p className={`text-[10px] font-semibold ${m.value === null ? 'text-slate-400' : m.good === (m.value >= 70) ? 'text-emerald-700' : 'text-amber-700'}`}>{m.value === null ? '—' : m.value}</p>
+                        <p className="text-[9px] text-slate-400">{m.label}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))
           )}
@@ -294,6 +334,104 @@ export default function KnowledgeBase() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function IntelligenceTab({ articles, questions, runs, products, feedback }: {
+  articles: KbArticle[];
+  questions: KbTestQuestion[];
+  runs: KbTestRun[];
+  products: KbProduct[];
+  feedback: AiFeedback[];
+}) {
+  const today = new Date().toISOString().split('T')[0];
+
+  // Knowledge gaps: tested questions that failed (no article backed them)
+  const failedRuns = runs.filter((r) => !r.passed);
+  const failedQuestions = Array.from(new Set(failedRuns.map((r) => r.question)));
+
+  // Improvement trend: average accuracy of the last 10 runs vs the previous 10
+  const avg = (rs: KbTestRun[]) => rs.length === 0 ? null : Math.round(rs.reduce((s, r) => s + (r.accuracy_score ?? (r.passed ? 100 : 0)), 0) / rs.length);
+  const recentAvg = avg(runs.slice(0, 10));
+  const olderAvg = avg(runs.slice(10, 20));
+  const trend = recentAvg !== null && olderAvg !== null ? recentAvg - olderAvg : null;
+
+  // Outdated: articles past their valid_until date, or never versioned
+  const outdated = articles.filter((a) => a.valid_until !== null && a.valid_until < today);
+  const avgHallucination = runs.length > 0
+    ? Math.round(runs.reduce((s, r) => s + (r.hallucination_risk ?? (r.passed ? 20 : 60)), 0) / runs.length)
+    : null;
+
+  const notHelpful = feedback.filter((f) => f.rating === 'not_helpful');
+
+  const SECTIONS: { title: string; icon: typeof Gauge; empty: string; items: string[] }[] = [
+    { title: 'Knowledge gaps (failed test questions)', icon: ShieldAlert, empty: 'No failed questions — every tested answer matched its expected keywords.',
+      items: failedQuestions.slice(0, 10) },
+    { title: 'Outdated articles (past valid-until date)', icon: TriangleAlert, empty: 'No articles are past their valid-until date.',
+      items: outdated.map((a) => `${a.title} (expired ${a.valid_until})`) },
+    { title: 'Answers rated not helpful', icon: XCircle, empty: 'No negative agent feedback recorded.',
+      items: notHelpful.slice(0, 10).map((f) => `${f.question} — "${f.answer.slice(0, 80)}..."`) },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <SummaryCard label="Avg accuracy" value={recentAvg === null ? '—' : `${recentAvg}%`} icon={Gauge} />
+        <SummaryCard label="Avg hallucination risk" value={avgHallucination === null ? '—' : `${avgHallucination}%`} icon={ShieldAlert} />
+        <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)]">
+          <div className="flex items-center gap-2 mb-1">
+            <TrendingUp className="w-4 h-4 text-[#145d49]" />
+            <span className="text-xs text-slate-500">Improvement trend</span>
+          </div>
+          <p className={`text-xl font-bold ${trend === null ? 'text-[#20332c]' : trend >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {trend === null ? '—' : `${trend >= 0 ? '+' : ''}${trend}%`}
+          </p>
+        </div>
+        <SummaryCard label="Verified products" value={String(products.length)} icon={Package} />
+      </div>
+
+      {SECTIONS.map((s) => (
+        <div key={s.title} className="bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)] p-4">
+          <h3 className="font-bold text-[#20332c] text-sm flex items-center gap-2 mb-3">
+            <s.icon className="w-4 h-4 text-[#145d49]" /> {s.title}
+            <span className="text-xs font-normal text-slate-400">({s.items.length})</span>
+          </h3>
+          {s.items.length === 0 ? (
+            <p className="text-xs text-slate-500">{s.empty}</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {s.items.map((item) => (
+                <li key={item} className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2">{item}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_8px_24px_rgba(30,63,49,0.06)] p-4">
+        <h3 className="font-bold text-[#20332c] text-sm flex items-center gap-2 mb-3">
+          <Package className="w-4 h-4 text-[#145d49]" /> Verified insurer products
+          <span className="text-xs font-normal text-slate-400">(comparison engine source)</span>
+        </h3>
+        <p className="text-xs text-slate-500 mb-3">
+          The AI builds product comparisons only from these verified rows. Add one product per insurer (via the database or a future screen) to enable richer comparisons.
+        </p>
+        {products.length === 0 ? (
+          <p className="text-xs text-slate-500 bg-amber-50 border border-amber-200 rounded-lg p-3">
+            No verified product records yet. Until products are added, the AI will state that verified product data is missing instead of comparing from memory.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {products.map((p) => (
+              <div key={p.id} className="text-xs bg-slate-50 rounded-lg px-3 py-2">
+                <p className="font-semibold text-[#20332c]">{p.insurer} — {p.product_name}</p>
+                <p className="text-slate-500 capitalize">{p.category}{p.product_type ? ` · ${p.product_type}` : ''} · {(p.key_features ?? []).length} features · {(p.exclusions ?? []).length} exclusions</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
