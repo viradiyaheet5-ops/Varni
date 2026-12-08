@@ -3,11 +3,11 @@
   "functions": {
     "ai-advisor": {
       "hasChanged": false,
-      "hash": "6857902dadabb1a792ec88c70ca4d2cfb2f5394dbf6f5c4405de899096747d62"
+      "hash": "d3261cfa5c368ba182c431118349a35f8aa8a3afdcfd07bdec996a87b61e4760"
     },
     "ai-business-assistant": {
       "hasChanged": false,
-      "hash": "db39cfde1c3b792a6554b2e8e2c149c34e24c399ee7ea0e679a20bff445226f1"
+      "hash": "0bf194844eaec84d77a5a9750969115f55a4d78e3707ed128faf6cd0aa9c9597"
     },
     "document-scanner": {
       "hasChanged": false,

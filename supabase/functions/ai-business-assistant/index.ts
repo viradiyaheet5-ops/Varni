@@ -72,6 +72,43 @@ async function callGemini(prompt: string, systemContext: string): Promise<{ text
   return { text, tokens };
 }
 
+interface KbArticle { title: string; category: string; tags: string[]; content: string }
+
+// Shared knowledge retrieval: keyword-score active articles against the question
+// and return the top matches with their titles (used for citations).
+async function retrieveKnowledge(query: string, limit = 4): Promise<{ articles: KbArticle[]; titles: string[] }> {
+  const { data, error } = await supabase
+    .from("kb_articles")
+    .select("title, category, tags, content")
+    .eq("is_active", true)
+    .limit(200);
+  if (error || !data) return { articles: [], titles: [] };
+
+  const STOP = new Set(["the", "a", "an", "is", "are", "for", "of", "in", "on", "to", "and", "or", "what", "which", "how", "does", "do", "my", "i", "can", "with", "about", "tell", "me", "explain", "kya", "hai"]);
+  const tokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !STOP.has(t));
+
+  const scored = (data as KbArticle[]).map((a) => {
+    const title = a.title.toLowerCase();
+    const cat = a.category.toLowerCase();
+    const tags = (a.tags ?? []).map((t) => t.toLowerCase());
+    let score = 0;
+    for (const t of tokens) {
+      if (title.includes(t)) score += 3;
+      if (cat.includes(t)) score += 2;
+      if (tags.some((tag) => tag === t || tag.includes(t))) score += 2;
+      if (a.content.toLowerCase().includes(t)) score += 1;
+    }
+    return { a, score };
+  }).filter((s) => s.score > 0).sort((x, y) => y.score - x.score).slice(0, limit);
+
+  return { articles: scored.map((s) => s.a), titles: scored.map((s) => s.a.title) };
+}
+
+function knowledgeBlock(kb: { articles: KbArticle[] }): string {
+  if (kb.articles.length === 0) return "VERIFIED KNOWLEDGE: (no matching knowledge articles for this question — say so if product-specific facts are needed and avoid stating specifics from memory).";
+  return `VERIFIED KNOWLEDGE (cite these article titles when you use their facts):\n${kb.articles.map((a) => `--- ${a.title} [category: ${a.category}] ---\n${a.content}`).join("\n\n")}`;
+}
+
 interface CrmStats {
   totalCustomers: number;
   activePolicies: number;
@@ -294,10 +331,20 @@ Deno.serve(async (req: Request) => {
           `  - ${r.customer} (${r.phone}) | policy ${r.policy_number} | ${r.insurer} | ${r.policy_type} | premium Rs. ${(r.premium ?? 0).toLocaleString("en-IN")} | Renewal Due Date ${r.renewal_due_date} (${r.days_until < 0 ? `${Math.abs(r.days_until)} days OVERDUE` : `in ${r.days_until} days`}) | HASTAK: ${r.hastak}${r.responsible_agent ? ` | Agent: ${r.responsible_agent}` : ""}`
         ).join("\n") || "  - none";
 
-      const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI).
-Answer the agent's question based ONLY on the CRM data below for their account.
+      const kb = await retrieveKnowledge(question);
+      const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI) — an expert Indian-insurance intelligence agent.
+Answer the agent's question based ONLY on the CRM data below for their account and the VERIFIED KNOWLEDGE provided.
 This data is scoped to the authenticated agent only - it already respects user permissions.
 Do not reference other agents' data. NEVER fabricate records, dates, premiums, commissions or counts - if the data below does not contain the answer, say so.
+
+EXPERT BEHAVIOUR (strict):
+- For product/insurance-knowledge questions, rely on the VERIFIED KNOWLEDGE section and CITE the article title(s) used, e.g. (Source: <title>).
+- NEVER invent benefits, premiums, waiting periods, exclusions or coverage. If neither CRM data nor knowledge covers it, say so plainly.
+- Identify exclusions and limitations when discussing any product.
+- ASK a clarifying question when the request is ambiguous (e.g. which policy, which customer).
+- Explain complex terms simply. NEVER guarantee claim approval, returns or bonuses (IRDAI rules).
+- Recommend objectively — suitability first, never commission.
+${knowledgeBlock(kb)}
 
 VARNI TERMINOLOGY (always apply):
 - "Renewal Due Date" = the date the next renewal payment is due, stored per policy (policies.expiry_date). Excel column RENEWAL DATE maps to it. Answer every "due for renewal / overdue / next week / due in <month>" question from the Renewal Due Date lists below, not from guesswork.
@@ -341,7 +388,7 @@ When listing policies, quote the actual customer, policy number, insurer, premiu
         agent_id: user.id, module: "business-assistant", action: "ask", details: { question } as unknown as Record<string, unknown>,
       });
 
-      return new Response(JSON.stringify({ answer: text, stats, tokensUsed: tokens }), {
+      return new Response(JSON.stringify({ answer: text, stats, tokensUsed: tokens, citations: kb.titles }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

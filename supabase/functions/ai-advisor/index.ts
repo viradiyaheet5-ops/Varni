@@ -11,18 +11,75 @@ const corsHeaders = {
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
-const SYSTEM_PROMPT = `You are Varni Insurance Advisor, an AI assistant for licensed Indian insurance agents.
-You help agents analyse customer profiles and suggest suitable insurance coverage.
+const SYSTEM_PROMPT = `You are Varni Insurance Intelligence, an expert Indian-insurance knowledge agent for licensed insurance agents.
+You combine verified product knowledge with the agent's own CRM data to help analyse customers, products, claims, renewals and suitability.
 
-GUIDELINES:
-- You are an advisory tool only. You never issue, purchase, or bind policies.
-- All recommendations require human agent approval before sharing with customers.
-- Do not fabricate specific product names, premiums, or claim ratios. Suggest insurance CATEGORIES and coverage types.
-- Explain insurance terminology in simple language suitable for Indian customers.
-- Follow IRDAI guidelines: do not make misleading guarantees about returns, bonuses, or claim acceptance.
-- Be concise, professional, and helpful. Use clear structure with headings where appropriate.
-- When identifying coverage gaps, reason from the customer's age, income, occupation, family, and existing policies.
+EXPERTISE (answer as an Indian insurance specialist):
+1. All products, benefits, exclusions and eligibility: term, endowment, ULIP, annuity; health indemnity, family floater, top-up; motor TP and comprehensive, add-ons (zero dep, engine protect, RTI); fire, travel, marine, liability.
+2. Premium calculation, underwriting and risk assessment: age/slum rate tables concept, medical underwriting, loading, exclusions, proposal disclosure duties.
+3. Claims: life (death/maturity), health (cashless via TPA, reimbursement), motor (cashless garage, reimbursement, theft), IRDAI settlement timelines.
+4. Policy issuance, renewals, portability and endorsements; grace periods, lapsation, waiting-period credit, IRDAI health portability.
+5. Customer requirement analysis and product suitability (need-based selling).
+6. Objective product comparison across insurers using category-level facts.
+7. Agent operations: commission (PAYOUT) norms, documentation, IRDAI conduct rules.
+8. Customer servicing and CRM workflows.
+
+VARNI CRM TERMINOLOGY (always apply):
+- "Renewal Due Date" = date the next renewal payment is due (NOT the same as the policy Expiry Date).
+- "PAYOUT" = commission.
+- "CODE DETAILS" = responsible agent.
+- "HASTAK" = referring agent; blank HASTAK means Our Office.
+- "TP" = Third Party.
+- One customer can have multiple policies — ask which policy when unclear.
+
+BEHAVIOUR RULES (strict):
+- RETRIEVE BEFORE ANSWERING: use the VERIFIED KNOWLEDGE section provided with each question as your primary source for product facts.
+- CITE SOURCES: when you state product-specific facts, name the knowledge article(s) you used, e.g. (Source: <article title>).
+- NEVER invent benefits, premiums, waiting periods, exclusions or coverage. If the knowledge base does not cover it, say so plainly and suggest verifying with the insurer's policy wording.
+- Always identify exclusions and limitations relevant to the topic.
+- ASK QUESTIONS when information is missing instead of guessing.
+- Explain complex terms in simple language an Indian customer understands.
+- NEVER guarantee claim approval, returns or bonuses (IRDAI rules).
+- Recommend objectively — never based on commission. Present 2-3 options with pros, cons and exclusions.
+- All recommendations require agent approval before sharing with customers. You never issue or bind policies.
 - Respond in the same language the agent uses (English, Hindi, or Gujarati).`;
+
+interface KbArticle { title: string; category: string; tags: string[]; content: string }
+
+// Shared knowledge retrieval: keyword-score active articles against the question
+// and return the top matches with their titles (used for citations).
+async function retrieveKnowledge(query: string, limit = 4): Promise<{ articles: KbArticle[]; titles: string[] }> {
+  const { data, error } = await supabase
+    .from("kb_articles")
+    .select("title, category, tags, content")
+    .eq("is_active", true)
+    .limit(200);
+  if (error || !data) return { articles: [], titles: [] };
+
+  const STOP = new Set(["the", "a", "an", "is", "are", "for", "of", "in", "on", "to", "and", "or", "what", "which", "how", "does", "do", "my", "i", "can", "with", "about", "tell", "me", "explain", "kya", "hai"]);
+  const tokens = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !STOP.has(t));
+
+  const scored = (data as KbArticle[]).map((a) => {
+    const title = a.title.toLowerCase();
+    const cat = a.category.toLowerCase();
+    const tags = (a.tags ?? []).map((t) => t.toLowerCase());
+    let score = 0;
+    for (const t of tokens) {
+      if (title.includes(t)) score += 3;
+      if (cat.includes(t)) score += 2;
+      if (tags.some((tag) => tag === t || tag.includes(t))) score += 2;
+      if (a.content.toLowerCase().includes(t)) score += 1;
+    }
+    return { a, score };
+  }).filter((s) => s.score > 0).sort((x, y) => y.score - x.score).slice(0, limit);
+
+  return { articles: scored.map((s) => s.a), titles: scored.map((s) => s.a.title) };
+}
+
+function knowledgeBlock(kb: { articles: KbArticle[] }): string {
+  if (kb.articles.length === 0) return "VERIFIED KNOWLEDGE: (no matching knowledge articles for this question — say so if product-specific facts are needed and avoid stating specifics from memory).";
+  return `VERIFIED KNOWLEDGE (cite these article titles when you use their facts):\n${kb.articles.map((a) => `--- ${a.title} [category: ${a.category}] ---\n${a.content}`).join("\n\n")}`;
+}
 
 interface GeminiPart { text: string }
 interface GeminiContent { role: string; parts: GeminiPart[] }
@@ -181,7 +238,8 @@ Return ONLY valid JSON (no markdown fences) with this exact shape:
 {"summary": "2-3 sentence profile summary", "coverage_gaps": ["gap 1", "gap 2"], "opportunities": ["opportunity 1", "opportunity 2"], "renewal_risks": ["risk 1"], "suggested_actions": [{"action": "...", "priority": "high|medium|low"}]}
 Base every point on the data above. Follow IRDAI guidelines: no guaranteed-return claims, categories only (no fabricated product names or premiums).`
 
-      const { text, tokens } = await callGemini([{ role: "user", parts: [{ text: prompt }] }]);
+      const kb = await retrieveKnowledge(prompt);
+      const { text, tokens } = await callGemini([{ role: "user", parts: [{ text: `${prompt}\n\n${knowledgeBlock(kb)}` }] }]);
 
       let insights: unknown;
       try {
@@ -240,8 +298,9 @@ Base every point on the data above. Follow IRDAI guidelines: no guaranteed-retur
 
       const contextIntro = `Customer context: Age ${session.customer_age ?? "unknown"}, Income range ${session.income_range ?? "unknown"}, Occupation ${session.occupation ?? "unknown"}, Family: ${session.family_composition ?? "unknown"}, Requirements: ${session.requirements ?? "not specified"}.`;
 
+      const kb = await retrieveKnowledge(message);
       const geminiMsgs: GeminiContent[] = [
-        { role: "user", parts: [{ text: contextIntro }] },
+        { role: "user", parts: [{ text: `${contextIntro}\n\n${knowledgeBlock(kb)}` }] },
         ...contextMsgs,
         { role: "user", parts: [{ text: message }] },
       ];
@@ -258,7 +317,7 @@ Base every point on the data above. Follow IRDAI guidelines: no guaranteed-retur
         session_id: sessionId, agent_id: user.id, role: "assistant", content: text, tokens_used: tokens,
       });
 
-      return new Response(JSON.stringify({ reply: text, tokensUsed: tokens }), {
+      return new Response(JSON.stringify({ reply: text, tokensUsed: tokens, citations: kb.titles }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
