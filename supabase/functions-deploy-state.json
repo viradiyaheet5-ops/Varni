@@ -7,11 +7,11 @@
     },
     "ai-business-assistant": {
       "hasChanged": false,
-      "hash": "11099f4cff2acbaa4b476c9120190abb86ee70aea07e80eba203cb5ee689c536"
+      "hash": "f635b47992c2052ae3e2591fea9acc16ba2d0c50245a18a7a57767b800baee50"
     },
     "document-scanner": {
       "hasChanged": false,
-      "hash": "1dbd30a0b17fc8f72c0f2cce53add0415348facfbb616d6a4a9ae1288b814897"
+      "hash": "6ea8378392b05adc2ddc9175803da9ff835e8335012c6ba54ba5365479cac20e"
     },
     "kb-ingestion": {
       "hasChanged": false,

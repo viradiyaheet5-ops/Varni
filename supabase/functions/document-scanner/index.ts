@@ -6,14 +6,13 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-// Centralized Gemini model config. Default model can be overridden per project
-// by setting the GEMINI_MODEL edge function secret (no code change needed).
-// The secret value is normalized: a "models/" prefix, surrounding quotes or
-// whitespace make Gemini reject the request URL with "unexpected model name
-// format", so strip them and fall back to the default on any malformed value.
+// GenerateContent accepts a text-generation model only. Keep the embedding
+// model out of this path even if the shared setting is malformed or stale.
+const DEFAULT_GENERATIVE_MODEL = "gemini-3.5-flash-lite";
 function resolveGeminiModel(): string {
-  const raw = (Deno.env.get("GEMINI_MODEL") ?? "").trim().replace(/^models\//i, "").replace(/^["']|["']$/g, "").trim();
-  return /^[a-zA-Z0-9._-]+$/.test(raw) ? raw : "gemini-3.5-flash-lite";
+  const raw = (Deno.env.get("GEMINI_MODEL") ?? "")
+    .trim().replace(/^["']+|["']+$/g, "").trim().replace(/^models\//i, "").trim();
+  return raw === DEFAULT_GENERATIVE_MODEL ? raw : DEFAULT_GENERATIVE_MODEL;
 }
 const GEMINI_MODEL = resolveGeminiModel();
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -47,7 +46,7 @@ function friendlyGeminiError(status: number, body: string): string {
   }
 }
 
-async function extractWithGemini(textContent: string, fileName: string): Promise<Record<string, unknown>> {
+async function extractWithGemini(input: { textContent: string; fileBase64?: string; mimeType?: string }, fileName: string): Promise<Record<string, unknown>> {
   const apiKey = Deno.env.get("GEMINI_API_KEY");
   if (!apiKey) {
     throw new Error("Gemini API key is not configured. Add GEMINI_API_KEY as an edge function secret.");
@@ -95,14 +94,17 @@ STRICT RULES:
 - Mobile numbers: keep only digits, and if it looks like a 10-digit Indian number keep it as-is; list any reformatting in corrections.
 
 Document file name: ${fileName}
-Document content (text extracted):
-${textContent.slice(0, 15000)}`;
+${input.fileBase64 ? "The uploaded document is attached to this request. Read the attachment directly." : `Document content (text extracted):\n${input.textContent.slice(0, 15000)}`}`;
 
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (input.fileBase64 && input.mimeType) {
+    parts.push({ inlineData: { mimeType: input.mimeType, data: input.fileBase64 } });
+  }
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts }],
       generationConfig: { temperature: 0.1, maxOutputTokens: 1024, responseMimeType: "application/json" },
     }),
   });
@@ -159,8 +161,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "extract") {
-      const { scanId, fileContent, fileName } = body as {
-        scanId: string; fileContent: string; fileName: string;
+      const { scanId, fileContent, fileBase64, fileMimeType, fileName } = body as {
+        scanId: string; fileContent?: string; fileBase64?: string; fileMimeType?: string; fileName: string;
       };
 
       if (!scanId) {
@@ -183,7 +185,11 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      const extracted = await extractWithGemini(fileContent ?? "", fileName ?? scan.file_name);
+      const extracted = await extractWithGemini({
+        textContent: fileContent ?? "",
+        fileBase64,
+        mimeType: fileMimeType,
+      }, fileName ?? scan.file_name);
 
       // Update scan with extracted data (keeps old flat shape readable for older rows)
       await supabase

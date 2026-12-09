@@ -182,14 +182,15 @@ export default function DocumentScanner() {
 
     await logAudit('document-scanner', 'upload', 'document_scans', scan.id, { file_name: pendingFile.name });
 
-    // Read file content for extraction
-    const textContent = await readFileAsText(pendingFile);
+    // Send plain text as text and binary documents as attachments for reliable OCR.
+    const isText = pendingFile.type === 'text/plain' || /\.(txt|text)$/i.test(pendingFile.name);
+    const fileData = isText ? { fileContent: await readFileAsText(pendingFile) } : { fileBase64: await readFileAsBase64(pendingFile), fileMimeType: pendingFile.type || 'application/octet-stream' };
 
     setExtracting(scan.id);
     const { data: extData, error: extErr } = await callEdgeFunction<{ extracted: ExtractionShape }>('document-scanner', {
       action: 'extract',
       scanId: scan.id,
-      fileContent: textContent,
+      ...fileData,
       fileName: pendingFile.name,
     });
 
@@ -212,6 +213,15 @@ export default function DocumentScanner() {
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = () => resolve('');
       reader.readAsText(file);
+    });
+  };
+
+  const readFileAsBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
     });
   };
 

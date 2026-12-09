@@ -6,14 +6,13 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-// Centralized Gemini model config. Default model can be overridden per project
-// by setting the GEMINI_MODEL edge function secret (no code change needed).
-// The secret value is normalized: a "models/" prefix, surrounding quotes or
-// whitespace make Gemini reject the request URL with "unexpected model name
-// format", so strip them and fall back to the default on any malformed value.
+// GenerateContent accepts a text-generation model only. Keep the embedding
+// model out of this path even if the shared setting is malformed or stale.
+const DEFAULT_GENERATIVE_MODEL = "gemini-3.5-flash-lite";
 function resolveGeminiModel(): string {
-  const raw = (Deno.env.get("GEMINI_MODEL") ?? "").trim().replace(/^models\//i, "").replace(/^["']|["']$/g, "").trim();
-  return /^[a-zA-Z0-9._-]+$/.test(raw) ? raw : "gemini-3.5-flash-lite";
+  const raw = (Deno.env.get("GEMINI_MODEL") ?? "")
+    .trim().replace(/^["']+|["']+$/g, "").trim().replace(/^models\//i, "").trim();
+  return raw === DEFAULT_GENERATIVE_MODEL ? raw : DEFAULT_GENERATIVE_MODEL;
 }
 const GEMINI_MODEL = resolveGeminiModel();
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -379,7 +378,10 @@ async function findScanContext(agentId: string, question: string, customerIds: s
       })
       .slice(0, 3);
   }
-  if (scans.length === 0) return "";
+  if (scans.length === 0) return "SCANNED DOCUMENTS: no matching uploaded document was found for this question. Do not infer its contents.";
+  if (!scans.some((s) => s.extracted != null)) {
+    return `SCANNED DOCUMENT STATUS: ${scans.length} uploaded document(s) are linked to this customer, but OCR extraction is not available yet. Do not infer or describe their contents; ask the agent to run the Document Scanner again.`;
+  }
   return `SCANNED DOCUMENTS (actual content extracted from the agent's uploaded documents — quote it, never invent):
 ${scans.map((s) => `--- "${s.file_name}" (scanned ${String(s.created_at).slice(0, 10)})
 ${flattenExtraction(s.extracted)}`).join("\n\n")}`;
@@ -621,7 +623,7 @@ Analyse GAPS between this coverage and the customer's needs before recommending.
 
       const customerCtx = await findCustomerContext(user.id, question);
       const scanBlock = await findScanContext(user.id, question, customerCtx?.customerIds ?? []);
-      const customerBlock = customerCtx ? `\nCUSTOMER RECORDS (real CRM rows for the customer named in the question — quote these, never invent):\n${customerCtx.block}\n` : "";
+      const customerBlock = customerCtx ? `\nCUSTOMER RECORDS (real CRM rows for the customer named in the question — quote these, never invent):\n${customerCtx.block}\n` : "\nCUSTOMER RECORDS: no matching customer was found in this agent's CRM records.\n";
 
       const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI) — an expert Indian-insurance intelligence agent.
 Answer the agent's question based ONLY on the CRM data below for their account, the VERIFIED KNOWLEDGE and VERIFIED PRODUCTS provided.
