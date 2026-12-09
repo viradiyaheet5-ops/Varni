@@ -13,6 +13,7 @@
 - Knowledge Base screen (done): Articles, Feedback, Test questions, History tabs; 12 starter articles seeded live.
 - Knowledge Ingestion (done): upload → chunking → embedding/indexing → approval gate → Published/Indexed; per-document processing log.
 - Feedback loop: Helpful / Not helpful buttons on every AI reply in AI Advisor and Biz AI.
+- Biz AI ground-truth upgrade (done): connected to real CRM records — customer lookup by name/phone/policy number (with policies + vehicles), plus Document Scanner OCR content (12 scans on record) matched first by customer link, then file name/details.
 
 ## Brand personality & voice
 
@@ -41,26 +42,22 @@
 - Data model: `customers`, `policies` (`details` JSON), `vehicles`, `claims`/`claim_events`, `documents`, `document_scans`, family members, nominees, activities, renewals, commissions, transactions, communications, AI sessions, audit logs, profiles, `import_jobs`, `import_mapping_templates`, plus knowledge-base/feedback/test/correction tables (live, confirmed).
 - Documents → Storage bucket `customer-documents`; 1-hour signed URLs.
 - Auth: Supabase email/password; RLS on all tables, owner-scoped via `agent_id`; `profiles.role` (`manager` = Primary Manager; `viradiyaheet@gmail.com` promoted Dec 2025).
-- **Gemini config:** embedding model = `gemini-embedding-001` at 768 dimensions (ingestion + retrieval). Generative model comes from a shared `GEMINI_MODEL` setting read by all four AI edge functions; default `gemini-3.5-flash-lite` (confirmed supported). API keys only in Edge Function secrets.
-- **Fixed: "unsupported Unicode escape sequence" (Knowledge Ingestion).** Root cause: PDF text extractor let NUL/control bytes from compressed streams survive into chunk text; Postgres rejects `\u0000` in text/JSON. Fix: sanitize step strips control characters before classify/chunk/embed/write. Applied and edge functions redeployed.
-- **Fixed: "unexpected model name format" (Document Scanner).** Root cause: malformed `GEMINI_MODEL` setting value (prefix/quotes/whitespace). Fix: normalizer in all four functions strips prefixes/quotes/whitespace and falls back to the supported default generative model; scanner never uses the embedding model.
-- pgvector storage verified: real `vector` column with HNSW cosine index; retrieval helper exists. No indexing changes needed.
+- **Gemini config:** embedding model = `gemini-embedding-001` at 768 dimensions (ingestion + retrieval). Generative model from shared `GEMINI_MODEL` setting read by all four AI edge functions; default `gemini-3.5-flash-lite` (confirmed supported). API keys only in Edge Function secrets.
+- **Fixed: "unsupported Unicode escape sequence" (Knowledge Ingestion).** Root cause: PDF text extractor let NUL/control bytes survive into chunk text; Postgres rejects `\u0000`. Fix: sanitize step strips control characters before classify/chunk/embed/write; redeployed.
+- **Fixed: "unexpected model name format" (Gemini 400, all AI functions incl. Biz AI).** Root cause: malformed `GEMINI_MODEL` setting value. Fix: normalizer in all four functions strips prefixes/quotes/whitespace and falls back to supported default generative model; generative calls never use the embedding model (embedding model only for semantic-search step — correct by design).
+- **Fixed: Biz AI had no record access.** Root cause: function only received summary counts + renewal lists. Fix: added customer lookup (name/phone/policy number → policies + vehicles) and scanned-document retrieval (OCR text from `document_scans`, customer-linked first, then file-name/details match); AI instructed to state clearly when data is unavailable and ask for clarification — never fabricate.
+- pgvector storage verified: real `vector` column with HNSW cosine index; retrieval helper exists.
 - Approval gate by design: zero-indexed-chunk documents cannot publish; publish errors show real cause in processing log.
-- Biz AI (ai-business-assistant) semantic-search helper previously restored in-file after being missing.
 - Scanner contract: per-field `{value, confidence, original_text}` + `corrections`; null when absent — never invent data. Save flow: duplicate check, confirm-or-create customer, refuses save without insurer + policy number.
 - No authorised RTO vehicle-data API connected — classification via AI extraction + user confirmation (explicit requirement).
 - Varni terminology (embedded in all agent prompts): Renewal Due Date ≠ Expiry/Start dates; PAYOUT = commission; TP = Third Party; CODE DETAILS = responsible agent; HASTAK = referring agent (blank = Our Office); one customer → multiple policies.
 - AI agent rules: retrieve verified knowledge before answering; cite sources; never invent benefits/premiums/coverage; surface exclusions/limitations; ask when info missing; never guarantee claim approval; recommend objectively, never by commission; respect CRM permissions; require approval before consequential actions.
 - Blitz AI `gatherCrmContext` pulls real policy rows + commission totals; agent-scoped; audit-logged.
-- Delete system: single deletes = ID-based soft-deletes to Trash, audit-logged. Bulk delete-forever uses server-side functions, atomic, RLS-respecting, explicit `WHERE agent_id = auth.uid()`; separate customer vs policy functions; batches of 500 via `.in('id', ids)`; Primary-Manager-only, typed "DELETE ALL" confirmation.
+- Delete system: single deletes = ID-based soft-deletes to Trash, audit-logged. Bulk delete-forever uses server-side functions, atomic, RLS-respecting, explicit `WHERE agent_id = auth.uid()`; separate customer vs policy functions; batches of 500; Primary-Manager-only, typed "DELETE ALL" confirmation.
 - PWA/service-worker: caches app shell only; Supabase/API traffic always live, never cached; no offline DB.
 - Sorting: Policies by customer name, Renewal Due Date, premium, commission, insurer, category, agent, created; Customers by name, city, created. Rich filters.
 - Migration engine/export fixed; day-first dates (test days 13–24); tests 77/77; typecheck + production build pass.
 
 ## Open questions & assumptions
 
-- **Pending user action:** re-index the failed document ("31-25-0559135-05…") in Knowledge Ingestion (code fix deployed; sandbox can't reach Gemini or call deployed functions). Then Approve & Publish and test retrieval via AI Advisor / Biz AI ("Sources" citation). End-to-end publish/index/search not yet confirmed.
-- If re-index fails again, processing log should show exact cause — awaiting user report.
-- Authorised RTO vehicle-data provider connection still open.
-- User has not confirmed Delete All works end-to-end in browser after the WHERE-clause fix.
-- On…
+- **Pending user testing (Biz AI fixes):** sandbox has no inter…

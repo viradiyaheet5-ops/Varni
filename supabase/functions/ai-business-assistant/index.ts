@@ -267,6 +267,124 @@ interface CrmStats {
   topInsurers: { insurer: string; count: number }[];
 }
 
+// Words too generic for customer-name or document matching (they appear in
+// every question and would false-match field keys in extraction JSON).
+const NAME_STOP = new Set([
+  "the", "a", "an", "for", "of", "in", "on", "to", "and", "or", "what", "which", "how", "who", "whose", "when", "where",
+  "does", "do", "did", "is", "are", "was", "were", "my", "me", "you", "can", "could", "please", "show", "list", "give",
+  "tell", "about", "with", "his", "her", "their", "details", "detail", "policies", "policy", "premium", "premiums",
+  "insurance", "insurer", "insurers", "renewal", "renewals", "due", "date", "dates", "customer", "customers",
+  "document", "documents", "scan", "scans", "scanned", "vehicle", "vehicles", "claim", "claims", "commission",
+  "commissions", "status", "number", "numbers", "all", "any", "that", "this", "from", "have", "has", "had", "not",
+  "but", "they", "them", "there", "here", "more", "also", "payout", "hastak", "agent", "sum", "insured", "total",
+]);
+
+function questionTokens(question: string): string[] {
+  return question.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
+    .filter((t) => t.length > 2 && !NAME_STOP.has(t));
+}
+
+// Customer-name lookup: find CRM customers whose name, phone or a policy
+// number appears in the question, with their REAL policies and vehicles, so
+// "tell me about Ramesh" is answered from records instead of guesswork.
+async function findCustomerContext(agentId: string, question: string): Promise<{ customerIds: string[]; block: string } | null> {
+  const tokens = questionTokens(question).filter((t) => /^[a-z]+$/.test(t)).slice(0, 6);
+  const digits = question.replace(/\D/g, "");
+  const phone = digits.length >= 10 ? digits.slice(-10) : null;
+  const policyNo = question.toUpperCase().match(/\b\d{6,}\b/)?.[0] ?? null;
+
+  const candidates = new Map<string, { id: string; first_name: string; last_name: string; phone: string }>();
+  const addCandidates = (rows: { id: string; first_name: string; last_name: string; phone: string }[] | null) => {
+    for (const c of rows ?? []) if (candidates.size < 3) candidates.set(c.id, c);
+  };
+
+  if (phone) {
+    const { data } = await supabase.from("customers").select("id, first_name, last_name, phone").eq("agent_id", agentId).ilike("phone", `%${phone}%`).limit(3);
+    addCandidates((data ?? []) as { id: string; first_name: string; last_name: string; phone: string }[]);
+  }
+  if (policyNo) {
+    const { data } = await supabase.from("policies").select("customer_id").eq("agent_id", agentId).eq("policy_number", policyNo).limit(1);
+    const cid = ((data ?? []) as { customer_id: string }[])[0]?.customer_id;
+    if (cid) {
+      const { data: c } = await supabase.from("customers").select("id, first_name, last_name, phone").eq("agent_id", agentId).eq("id", cid).maybeSingle();
+      addCandidates(c ? [c as { id: string; first_name: string; last_name: string; phone: string }] : null);
+    }
+  }
+  for (const t of tokens) {
+    if (candidates.size >= 3) break;
+    const { data } = await supabase.from("customers").select("id, first_name, last_name, phone").eq("agent_id", agentId).or(`first_name.ilike.%${t}%,last_name.ilike.%${t}%`).limit(3);
+    addCandidates((data ?? []) as { id: string; first_name: string; last_name: string; phone: string }[]);
+  }
+  if (candidates.size === 0) return null;
+
+  const lines: string[] = [];
+  const ids: string[] = [];
+  for (const c of candidates.values()) {
+    ids.push(c.id);
+    const [pol, veh] = await Promise.all([
+      supabase.from("policies").select("policy_number, insurer, policy_type, status, premium, expiry_date").eq("agent_id", agentId).eq("customer_id", c.id).limit(25),
+      supabase.from("vehicles").select("registration_number, vehicle_type, make, model").eq("agent_id", agentId).eq("customer_id", c.id).limit(10),
+    ]);
+    const polLines = ((pol.data ?? []) as { policy_number: string; insurer: string; policy_type: string; status: string; premium: number | null; expiry_date: string | null }[])
+      .map((p) => `${p.policy_number} | ${p.insurer} | ${p.policy_type} | ${p.status} | premium Rs. ${p.premium ?? "-"} | Renewal Due Date ${p.expiry_date ?? "-"}`)
+      .join("\n            ") || "none on record";
+    const vehLine = ((veh.data ?? []) as { registration_number: string; vehicle_type: string; make: string | null; model: string | null }[])
+      .map((v) => `${[v.make, v.model].filter(Boolean).join(" ")} (${v.registration_number}, ${v.vehicle_type})`)
+      .join("; ") || "none on record";
+    lines.push(`- ${c.first_name} ${c.last_name} (phone ${c.phone})
+      Policies: ${polLines}
+      Vehicles: ${vehLine}`);
+  }
+  return { customerIds: ids, block: lines.join("\n") };
+}
+
+// Flatten a scan's extraction JSON into readable field lines, keeping the OCR
+// original text so the agent can quote the actual document content.
+function flattenExtraction(ext: unknown): string {
+  try {
+    const obj = (ext ?? {}) as { fields?: Record<string, unknown> };
+    const out: string[] = [];
+    for (const [k, v] of Object.entries(obj.fields ?? {})) {
+      const val = v != null && typeof v === "object" ? (v as { value?: unknown }).value : v;
+      const orig = v != null && typeof v === "object" ? (v as { original_text?: unknown }).original_text : null;
+      if (val == null || val === "") continue;
+      out.push(`${k}: ${String(val)}${orig && String(orig) !== String(val) ? ` (from: "${String(orig).slice(0, 80)}")` : ""}`);
+    }
+    return out.join("\n") || "(no fields extracted)";
+  } catch {
+    return "(unreadable extraction)";
+  }
+}
+
+// Document retrieval: the agent's actual scanned-document content. Matches by
+// customer link first, then by question tokens against file names and
+// extraction text. Empty string = no matching scan (the AI must say so).
+async function findScanContext(agentId: string, question: string, customerIds: string[]): Promise<string> {
+  interface ScanRow { id: string; file_name: string; created_at: string; customer_id: string | null; extracted: unknown }
+  let scans: ScanRow[] = [];
+  if (customerIds.length > 0) {
+    const { data } = await supabase.from("document_scans").select("id, file_name, created_at, customer_id, extracted").eq("agent_id", agentId).in("customer_id", customerIds).order("created_at", { ascending: false }).limit(3);
+    scans = (data ?? []) as ScanRow[];
+  }
+  if (scans.length === 0) {
+    const tokens = [...questionTokens(question)];
+    const digits = question.replace(/\D/g, "");
+    if (digits.length >= 6) tokens.push(digits.slice(-10));
+    if (tokens.length === 0) return "";
+    const { data } = await supabase.from("document_scans").select("id, file_name, created_at, customer_id, extracted").eq("agent_id", agentId).order("created_at", { ascending: false }).limit(50);
+    scans = ((data ?? []) as ScanRow[])
+      .filter((r) => {
+        const hay = `${r.file_name} ${JSON.stringify(r.extracted ?? {})}`.toLowerCase();
+        return tokens.some((t) => hay.includes(t));
+      })
+      .slice(0, 3);
+  }
+  if (scans.length === 0) return "";
+  return `SCANNED DOCUMENTS (actual content extracted from the agent's uploaded documents — quote it, never invent):
+${scans.map((s) => `--- "${s.file_name}" (scanned ${String(s.created_at).slice(0, 10)})
+${flattenExtraction(s.extracted)}`).join("\n\n")}`;
+}
+
 interface RenewalRowContext {
   customer: string;
   phone: string;
@@ -501,6 +619,10 @@ Deno.serve(async (req: Request) => {
 Analyse GAPS between this coverage and the customer's needs before recommending. Identify coverage gaps, then recommend objectively — never by commission.`
         : "";
 
+      const customerCtx = await findCustomerContext(user.id, question);
+      const scanBlock = await findScanContext(user.id, question, customerCtx?.customerIds ?? []);
+      const customerBlock = customerCtx ? `\nCUSTOMER RECORDS (real CRM rows for the customer named in the question — quote these, never invent):\n${customerCtx.block}\n` : "";
+
       const systemContext = `You are the Varni Insurance CRM Business Assistant (Blitz AI) — an expert Indian-insurance intelligence agent.
 Answer the agent's question based ONLY on the CRM data below for their account, the VERIFIED KNOWLEDGE and VERIFIED PRODUCTS provided.
 This data is scoped to the authenticated agent only - it already respects user permissions.
@@ -509,6 +631,9 @@ Do not reference other agents' data. NEVER fabricate records, dates, premiums, c
 EXPERT BEHAVIOUR (strict):
 - For product/insurance-knowledge questions, rely on the VERIFIED KNOWLEDGE section and CITE the article title(s) used, e.g. (Source: <title>).
 - COMPARISON RULE: when asked to compare products or insurers, build the comparison ONLY from the VERIFIED PRODUCTS rows. Present a side-by-side table (features, exclusions, waiting periods, eligibility) and end with which customer profile each option suits. Never add any fact not in those rows; if a dimension is "not recorded", show it as such. Cite the product names used.
+- CUSTOMER LOOKUP: when the question names a customer, answer ONLY from the CUSTOMER RECORDS block. If that block is absent, the customer was not found in the CRM — say so plainly and ask for the correct spelling or phone number. NEVER invent customer records.
+- DOCUMENT LOOKUP: when the question refers to an uploaded or scanned document, use the SCANNED DOCUMENTS block. If that block is absent or empty, say no matching scanned document is available and suggest scanning it in the Document Scanner.
+- DATA AVAILABILITY: if the section you need is missing or says "none", state plainly that the information is not in the CRM and ask the agent to add it. NEVER fabricate records, names, numbers or dates.
 - NEVER invent benefits, premiums, waiting periods, exclusions or coverage. If neither CRM data, knowledge nor products cover it, say so plainly and name the missing information.
 - Identify exclusions, sub-limits, waiting periods and eligibility restrictions when discussing any product.
 - WORKFLOWS: for quotation, underwriting, issuance, renewal, claim or endorsement requests, give the complete step-by-step workflow (documents needed, timelines, who does what) based on VERIFIED KNOWLEDGE — never skip the documentation or verification steps.
@@ -519,7 +644,8 @@ ${knowledgeBlock(kb)}
 
 ${semanticBlock(sem)}
 
-${productsBlock(products)}${needsBlock}
+${productsBlock(products)}${needsBlock}${customerBlock}
+${scanBlock}
 
 VARNI TERMINOLOGY (always apply):
 - "Renewal Due Date" = the date the next renewal payment is due, stored per policy (policies.expiry_date). Excel column RENEWAL DATE maps to it. Answer every "due for renewal / overdue / next week / due in <month>" question from the Renewal Due Date lists below, not from guesswork.
