@@ -6,7 +6,15 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+// The GEMINI_MODEL secret is normalized: a "models/" prefix, surrounding
+// quotes or whitespace make Gemini reject the request URL with "unexpected
+// model name format", so strip them and fall back to the default on any
+// malformed value.
+function resolveGeminiModel(): string {
+  const raw = (Deno.env.get("GEMINI_MODEL") ?? "").trim().replace(/^models\//i, "").replace(/^["']|["']$/g, "").trim();
+  return /^[a-zA-Z0-9._-]+$/.test(raw) ? raw : "gemini-3.5-flash-lite";
+}
+const GEMINI_MODEL = resolveGeminiModel();
 const EMBED_MODEL = "gemini-embedding-001";
 const EMBED_URL = `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:embedContent`;
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -315,12 +323,20 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Postgres text/JSON values cannot contain NUL (0x00) or other raw control
+// bytes. Binary junk that survives PDF extraction otherwise fails every chunk
+// insert with "unsupported Unicode escape sequence".
+function sanitizeText(s: string): string {
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+}
+
 async function markFailed(documentId: string, agentId: string, message: string) {
   await supabase.from("kb_documents").update({ status: "failed", error_message: message.slice(0, 500) }).eq("id", documentId);
   await log(documentId, agentId, "pipeline", "error", message.slice(0, 500));
 }
 
-async function processDocument(documentId: string, agentId: string, text: string, pages: number | null): Promise<{ classified: boolean; chunks: number }> {
+async function processDocument(documentId: string, agentId: string, rawText: string, pages: number | null): Promise<{ classified: boolean; chunks: number }> {
+  const text = sanitizeText(rawText);
   await supabase.from("kb_documents").update({ status: "processing" }).eq("id", documentId);
   await log(documentId, agentId, "classify", "info", "Starting classification and chunking.");
 

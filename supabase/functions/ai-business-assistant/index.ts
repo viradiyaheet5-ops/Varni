@@ -8,7 +8,14 @@ const corsHeaders = {
 
 // Centralized Gemini model config. Default model can be overridden per project
 // by setting the GEMINI_MODEL edge function secret (no code change needed).
-const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+// The secret value is normalized: a "models/" prefix, surrounding quotes or
+// whitespace make Gemini reject the request URL with "unexpected model name
+// format", so strip them and fall back to the default on any malformed value.
+function resolveGeminiModel(): string {
+  const raw = (Deno.env.get("GEMINI_MODEL") ?? "").trim().replace(/^models\//i, "").replace(/^["']|["']$/g, "").trim();
+  return /^[a-zA-Z0-9._-]+$/.test(raw) ? raw : "gemini-3.5-flash-lite";
+}
+const GEMINI_MODEL = resolveGeminiModel();
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
 const supabase = createClient(
