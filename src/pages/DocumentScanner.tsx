@@ -141,12 +141,22 @@ export default function DocumentScanner() {
     setError(null);
 
     const fileName = `${user!.id}/${Date.now()}-${pendingFile.name}`;
+    if (pendingFile.size > 10 * 1024 * 1024) {
+      setError('The file is too large. Maximum upload size is 10 MB.');
+      setUploading(false);
+      return;
+    }
     const { error: uploadErr } = await supabase.storage
-      .from('documents')
+      .from('customer-documents')
       .upload(fileName, pendingFile);
 
     if (uploadErr) {
-      setError('Could not upload file. Make sure the documents storage bucket exists.');
+      const msg = uploadErr.message.toLowerCase();
+      setError(
+        msg.includes('size') || msg.includes('payload') ? 'The file is too large. Maximum upload size is 10 MB.'
+          : msg.includes('mime') || msg.includes('type') ? 'This file type is not allowed. Upload a PDF, image (JPEG/PNG/WebP) or TXT file.'
+          : `Could not upload the file: ${uploadErr.message}`
+      );
       setUploading(false);
       return;
     }
