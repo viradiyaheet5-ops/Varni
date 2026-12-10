@@ -164,7 +164,7 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
-
+    const authHeader = req.headers.get("Authorization");
     // Presence check only (no network calls, no key values) — same harmless
     // probe pattern as the other AI functions' check_config.
     if (action === "check_config") {
@@ -177,7 +177,7 @@ Deno.serve(async (req: Request) => {
       }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
-    const authHeader = req.headers.get("Authorization");
+   
     if (!authHeader) {
       return new Response(JSON.stringify({ error: "Authentication required." }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -190,6 +190,21 @@ Deno.serve(async (req: Request) => {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+
+const { data: profile, error: profileError } = await supabase
+  .from("profiles")
+  .select("role")
+  .eq("id", user.id)
+  .maybeSingle();
+
+if (profileError || profile?.role !== "Manager") {
+  return new Response(JSON.stringify({
+    error: "Manager access required."
+  }), {
+    status: 403,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
 
     if (action === "check_providers") {
       const results = await Promise.all([pingGemini(), pingNvidia(), pingOpenai()]);
