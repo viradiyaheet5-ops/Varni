@@ -11,7 +11,7 @@ const corsHeaders = {
 // API key value — only whether a key exists and whether a minimal completion
 // succeeds. It does not route traffic: existing AI functions still use Gemini.
 const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const NVIDIA_MODEL = "meta/llama-3.1-8b-instruct";
+const NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 const OPENAI_MODEL = "gpt-4o-mini";
 const PING_TIMEOUT_MS = 20000;
 
