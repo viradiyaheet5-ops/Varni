@@ -17,3 +17,6 @@ verify_jwt = true
 
 [functions.kb-ingestion]
 verify_jwt = true
+
+[functions.ai-providers]
+verify_jwt = true
