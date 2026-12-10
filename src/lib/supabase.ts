@@ -14,3 +14,14 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     detectSessionInUrl: true,
   },
 });
+export async function testAIProviders() {
+  const { data: { session }, error } = await supabase.auth.getSession();
+
+  if (error || !session) {
+    throw new Error("Please log in first.");
+  }
+
+  return await supabase.functions.invoke("ai-providers", {
+    body: { action: "check_providers" },
+  });
+}
