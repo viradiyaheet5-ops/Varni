@@ -209,17 +209,6 @@ if (profileError || profile?.role !== "Manager") {
     if (action === "check_providers") {
       const results = await Promise.all([pingGemini(), pingNvidia(), pingOpenai()]);
 
-      // Audit log records success/latency only — never key material.
-      await supabase.from("audit_logs").insert({
-        agent_id: user.id,
-        module: "ai-providers",
-        action: "check_providers",
-        entity_type: null,
-        entity_id: null,
-        details: {
-          results: results.map((r) => ({ provider: r.provider, model: r.model, configured: r.configured, success: r.success, latencyMs: r.latencyMs })),
-        } as unknown as Record<string, unknown>,
-      });
 
       return new Response(JSON.stringify({ results }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
